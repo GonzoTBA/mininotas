@@ -1,0 +1,278 @@
+import AppKit
+import SwiftUI
+
+struct LiveMarkdownEditor: NSViewRepresentable {
+    @Binding var text: String
+    let fontSize: Double
+    let lineSpacing: Double
+    let mode: EditorMode
+    let autofocus: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = EdgeScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+
+        let textView = ModalTextView(frame: .zero)
+        textView.editorMode = mode
+        textView.isRichText = false
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.allowsUndo = true
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 0, height: 4)
+        textView.textContainer?.widthTracksTextView = true
+        textView.autoresizingMask = [.width]
+        textView.delegate = context.coordinator
+        textView.string = text
+        scrollView.documentView = textView
+        scrollView.editor = textView
+        context.coordinator.textView = textView
+        context.coordinator.restyle()
+
+        if autofocus {
+            DispatchQueue.main.async { textView.window?.makeFirstResponder(textView) }
+        }
+        return scrollView
+    }
+
+    final class EdgeScrollView: NSScrollView {
+        weak var editor: NSTextView?
+
+        override func layout() {
+            super.layout()
+            guard let editor else { return }
+            let readableWidth: CGFloat = 754
+            editor.textContainerInset.width = max(48, (contentSize.width - readableWidth) / 2)
+        }
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = context.coordinator.textView else { return }
+        (textView as? ModalTextView)?.editorMode = mode
+        if textView.string != text {
+            let selection = textView.selectedRange()
+            context.coordinator.isStyling = true
+            textView.string = text
+            textView.setSelectedRange(NSRange(location: min(selection.location, (text as NSString).length), length: 0))
+            context.coordinator.isStyling = false
+        }
+        context.coordinator.restyle()
+    }
+
+    final class ModalTextView: NSTextView {
+        var editorMode: EditorMode = .normal { didSet { needsDisplay = true } }
+
+        override func insertNewline(_ sender: Any?) {
+            guard editorMode == .insert else { super.insertNewline(sender); return }
+            let source = string as NSString
+            let cursor = selectedRange().location
+            let lineRange = source.lineRange(for: NSRange(location: min(cursor, source.length), length: 0))
+            let line = source.substring(with: lineRange).trimmingCharacters(in: .newlines)
+            guard let prefix = MarkdownListEditing.bulletPrefix(in: line) else {
+                super.insertNewline(sender)
+                return
+            }
+            if MarkdownListEditing.isEmptyBullet(line) {
+                let prefixRange = NSRange(location: lineRange.location, length: (prefix as NSString).length)
+                insertText("", replacementRange: prefixRange)
+            } else {
+                super.insertNewline(sender)
+                insertText(prefix, replacementRange: selectedRange())
+            }
+        }
+
+        override func insertTab(_ sender: Any?) {
+            guard editorMode == .insert, adjustBulletIndent(by: 2) else {
+                super.insertTab(sender)
+                return
+            }
+        }
+
+        override func insertBacktab(_ sender: Any?) {
+            guard editorMode == .insert, adjustBulletIndent(by: -2) else {
+                super.insertBacktab(sender)
+                return
+            }
+        }
+
+        private func adjustBulletIndent(by amount: Int) -> Bool {
+            let source = string as NSString
+            let selection = selectedRange()
+            let lineRange = source.lineRange(for: NSRange(location: min(selection.location, source.length), length: 0))
+            let line = source.substring(with: lineRange).trimmingCharacters(in: .newlines)
+            guard MarkdownListEditing.bulletPrefix(in: line) != nil else { return false }
+            if amount > 0 {
+                insertText("  ", replacementRange: NSRange(location: lineRange.location, length: 0))
+                setSelectedRange(NSRange(location: selection.location + 2, length: selection.length))
+            } else {
+                let leadingSpaces = line.prefix(while: { $0 == " " }).count
+                let removal = min(2, leadingSpaces)
+                guard removal > 0 else { return true }
+                insertText("", replacementRange: NSRange(location: lineRange.location, length: removal))
+                setSelectedRange(NSRange(location: max(lineRange.location, selection.location - removal), length: selection.length))
+            }
+            return true
+        }
+
+        override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+            guard editorMode != .normal else { return }
+            super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard editorMode == .normal, window?.firstResponder === self,
+                  let layoutManager, let textContainer else { return }
+            let location = min(selectedRange().location, (string as NSString).length)
+            var cursor: NSRect
+            var cursorWidth: CGFloat
+            if location < (string as NSString).length {
+                let glyphIndex = layoutManager.glyphIndexForCharacter(at: location)
+                cursor = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+                let character = (string as NSString).substring(with: NSRange(location: location, length: 1))
+                cursorWidth = character == "\n" ? emptyLineCursorWidth : cursor.width
+            } else if layoutManager.extraLineFragmentRect.height > 0 {
+                cursor = layoutManager.extraLineFragmentRect
+                cursorWidth = emptyLineCursorWidth
+            } else if layoutManager.numberOfGlyphs > 0 {
+                cursor = layoutManager.boundingRect(forGlyphRange: NSRange(location: layoutManager.numberOfGlyphs - 1, length: 1), in: textContainer)
+                cursor.origin.x = cursor.maxX
+                cursorWidth = emptyLineCursorWidth
+            } else {
+                cursor = NSRect(x: 0, y: 0, width: 8, height: font?.boundingRectForFont.height ?? 18)
+                cursorWidth = emptyLineCursorWidth
+            }
+            cursor.origin.x += textContainerOrigin.x
+            cursor.origin.y += textContainerOrigin.y
+            cursor.size.width = max(1, cursorWidth)
+            if cursor.height < 4 { cursor.size.height = font?.boundingRectForFont.height ?? 18 }
+            NSColor.controlAccentColor.withAlphaComponent(0.42).setFill()
+            cursor.fill()
+        }
+
+        private var emptyLineCursorWidth: CGFloat {
+            max(9, (font?.pointSize ?? 17) * 0.55)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: LiveMarkdownEditor
+        weak var textView: NSTextView?
+        var isStyling = false
+
+        init(_ parent: LiveMarkdownEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isStyling, let textView else { return }
+            parent.text = textView.string
+            restyle()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isStyling else { return }
+            restyle()
+        }
+
+        func restyle() {
+            guard let textView, let storage = textView.textStorage else { return }
+            let fullRange = NSRange(location: 0, length: storage.length)
+            let selectedLocation = min(textView.selectedRange().location, storage.length)
+            let activeLine = (storage.string as NSString).lineRange(for: NSRange(location: selectedLocation, length: 0))
+            let baseFont = NSFont.systemFont(ofSize: parent.fontSize)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = parent.lineSpacing
+            paragraph.paragraphSpacing = 8 + parent.lineSpacing
+
+            isStyling = true
+            storage.beginEditing()
+            storage.setAttributes([
+                .font: baseFont,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: paragraph
+            ], range: fullRange)
+
+            enumerateLines(storage.string as NSString) { lineRange, line in
+                styleLine(line, range: lineRange, active: NSIntersectionRange(lineRange, activeLine).length > 0, storage: storage)
+            }
+            storage.endEditing()
+            isStyling = false
+        }
+
+        private func enumerateLines(_ source: NSString, body: (NSRange, String) -> Void) {
+            var location = 0
+            while location < source.length {
+                let range = source.lineRange(for: NSRange(location: location, length: 0))
+                body(range, source.substring(with: range).trimmingCharacters(in: .newlines))
+                location = NSMaxRange(range)
+            }
+        }
+
+        private func styleLine(_ line: String, range: NSRange, active: Bool, storage: NSTextStorage) {
+            let nsLine = line as NSString
+            let headingPattern = #"^(#{1,6})\s+"#
+            if let match = firstMatch(headingPattern, in: line) {
+                let level = match.range(at: 1).length
+                let scale: CGFloat = [1.8, 1.5, 1.3, 1.15, 1.0, 1.0][level - 1]
+                storage.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: parent.fontSize * scale), range: contentRange(range, lineLength: nsLine.length))
+                if !active { conceal(NSRange(location: range.location, length: match.range.length), in: storage) }
+            }
+
+            if let bullet = firstMatch(#"^(\s*)[-*+]\s+"#, in: line) {
+                let whitespace = bullet.range(at: 1).length
+                let depth = CGFloat(whitespace / 2)
+                let listParagraph = NSMutableParagraphStyle()
+                listParagraph.lineSpacing = parent.lineSpacing
+                listParagraph.paragraphSpacing = 3 + parent.lineSpacing
+                listParagraph.firstLineHeadIndent = 12 + depth * 18
+                listParagraph.headIndent = 30 + depth * 18
+                storage.addAttribute(.paragraphStyle, value: listParagraph, range: contentRange(range, lineLength: nsLine.length))
+
+                if !active, let glyphInfo = NSGlyphInfo(glyphName: "bullet", for: NSFont.systemFont(ofSize: parent.fontSize), baseString: "-") {
+                let marker = bullet.range.location + bullet.range(at: 1).length
+                storage.addAttribute(.glyphInfo, value: glyphInfo, range: NSRange(location: range.location + marker, length: 1))
+                }
+            }
+
+            styleInline(#"\*\*(.+?)\*\*|__(.+?)__"#, in: line, lineRange: range, storage: storage, font: NSFont.boldSystemFont(ofSize: parent.fontSize), active: active)
+            styleInline(#"(?<!\*)\*([^*]+?)\*(?!\*)|(?<!_)_([^_]+?)_(?!_)"#, in: line, lineRange: range, storage: storage, font: NSFontManager.shared.convert(NSFont.systemFont(ofSize: parent.fontSize), toHaveTrait: .italicFontMask), active: active)
+            styleInline(#"`([^`]+)`"#, in: line, lineRange: range, storage: storage, font: NSFont.monospacedSystemFont(ofSize: parent.fontSize * 0.95, weight: .regular), active: active)
+        }
+
+        private func styleInline(_ pattern: String, in line: String, lineRange: NSRange, storage: NSTextStorage, font: NSFont, active: Bool) {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+            for match in regex.matches(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
+                let absolute = NSRange(location: lineRange.location + match.range.location, length: match.range.length)
+                storage.addAttribute(.font, value: font, range: absolute)
+                guard !active else { continue }
+                for index in 1..<match.numberOfRanges where match.range(at: index).location != NSNotFound {
+                    let content = match.range(at: index)
+                    if content.location > match.range.location {
+                        conceal(NSRange(location: lineRange.location + match.range.location, length: content.location - match.range.location), in: storage)
+                    }
+                    let contentEnd = NSMaxRange(content)
+                    if contentEnd < NSMaxRange(match.range) {
+                        conceal(NSRange(location: lineRange.location + contentEnd, length: NSMaxRange(match.range) - contentEnd), in: storage)
+                    }
+                    break
+                }
+            }
+        }
+
+        private func conceal(_ range: NSRange, in storage: NSTextStorage) {
+            guard range.length > 0 else { return }
+            storage.addAttributes([.foregroundColor: NSColor.clear, .font: NSFont.systemFont(ofSize: 0.1)], range: range)
+        }
+
+        private func contentRange(_ lineRange: NSRange, lineLength: Int) -> NSRange {
+            NSRange(location: lineRange.location, length: min(lineRange.length, lineLength))
+        }
+
+        private func firstMatch(_ pattern: String, in string: String) -> NSTextCheckingResult? {
+            try? NSRegularExpression(pattern: pattern).firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length))
+        }
+    }
+}
