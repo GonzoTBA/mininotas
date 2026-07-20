@@ -2,6 +2,29 @@ import XCTest
 @testable import MiniNotasNative
 
 final class MiniNotasNativeTests: XCTestCase {
+    @MainActor
+    func testDeepSearchFindsBodyTextAndShowsContext() throws {
+        let suiteName = "MiniNotasDeepSearchTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let vault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MiniNotasDeepSearch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        try "Primera línea\nEl zorro azul descansa aquí.".write(
+            to: vault.appendingPathComponent("Idea.md"), atomically: true, encoding: .utf8
+        )
+
+        let store = VaultStore(defaults: defaults)
+        store.loadVault(vault, restoreTabs: false)
+        store.query = "zorro"
+        XCTAssertTrue(store.searchResults.isEmpty)
+
+        store.searchInContent = true
+        XCTAssertEqual(store.searchResults.map(\.note.title), ["Idea"])
+        XCTAssertEqual(store.searchResults.first?.snippet, "El zorro azul descansa aquí.")
+    }
+
     func testCommandCCopiesOnlyWhenTextIsSelected() {
         XCTAssertTrue(CopyEditing.hasCopyableSelection(NSRange(location: 4, length: 8)))
         XCTAssertFalse(CopyEditing.hasCopyableSelection(NSRange(location: 4, length: 0)))

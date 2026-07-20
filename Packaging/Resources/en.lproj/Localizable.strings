@@ -39,3 +39,4 @@
 "note_delete_failed" = "The note could not be deleted";
 "note_deleted" = "Note moved to the Trash";
 "cancel" = "Cancel";
+"search_body_tooltip" = "Search note bodies";

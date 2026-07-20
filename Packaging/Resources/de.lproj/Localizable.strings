@@ -39,3 +39,4 @@
 "note_delete_failed" = "Notiz konnte nicht gelöscht werden";
 "note_deleted" = "Notiz in den Papierkorb verschoben";
 "cancel" = "Abbrechen";
+"search_body_tooltip" = "Im Notiztext suchen";

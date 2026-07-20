@@ -12,6 +12,13 @@ struct VaultNote: Identifiable, Hashable, Codable {
     }
 }
 
+struct NoteSearchResult: Identifiable, Hashable {
+    let note: VaultNote
+    let snippet: String?
+
+    var id: String { note.id }
+}
+
 struct OpenNote: Identifiable, Hashable {
     var note: VaultNote
     var content: String

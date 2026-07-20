@@ -39,3 +39,4 @@
 "note_delete_failed" = "No se pudo eliminar la nota";
 "note_deleted" = "Nota movida a la Papelera";
 "cancel" = "Cancelar";
+"search_body_tooltip" = "Busca en el cuerpo de las notas";

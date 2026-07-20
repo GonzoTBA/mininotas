@@ -55,7 +55,7 @@ struct ContentView: View {
             focus = .search
         }
         .onChange(of: store.query) {
-            selectedResultID = store.filteredNotes.first?.id
+            selectedResultID = store.searchResults.first?.id
         }
         .onChange(of: store.renamingNoteID) {
             if store.renamingNoteID != nil { focus = nil }
@@ -97,6 +97,15 @@ struct ContentView: View {
                         handleSearchTab()
                         return .handled
                     }
+                Button {
+                    store.searchInContent.toggle()
+                } label: {
+                    Image(systemName: "text.magnifyingglass")
+                        .foregroundStyle(store.searchInContent ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("search_body_tooltip"))
+                .accessibilityIdentifier("deepSearch")
                 if !store.query.isEmpty {
                     Button {
                         store.query = ""
@@ -116,10 +125,14 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
                 Spacer()
             } else {
-                List(store.filteredNotes, selection: $selectedResultID) { note in
+                List(store.searchResults, selection: $selectedResultID) { result in
+                    let note = result.note
                     VStack(alignment: .leading, spacing: 2) {
                         Text(note.title).lineLimit(1)
                         Text(note.relativePath).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        if let snippet = result.snippet {
+                            Text(snippet).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     .contentShape(Rectangle())
                     .tag(note.id)
@@ -288,8 +301,8 @@ struct ContentView: View {
     }
 
     private func focusSearchResults() {
-        guard !store.filteredNotes.isEmpty else { return }
-        if selectedResultID == nil { selectedResultID = store.filteredNotes.first?.id }
+        guard !store.searchResults.isEmpty else { return }
+        if selectedResultID == nil { selectedResultID = store.searchResults.first?.id }
         focus = .results
     }
 
@@ -299,7 +312,7 @@ struct ContentView: View {
     }
 
     private func handleSearchTab() {
-        switch SearchFocusRouting.tabDestination(query: store.query, hasResults: !store.filteredNotes.isEmpty) {
+        switch SearchFocusRouting.tabDestination(query: store.query, hasResults: !store.searchResults.isEmpty) {
         case .editor:
             guard store.activeNote != nil else { return }
             focus = .editor
@@ -326,8 +339,8 @@ struct ContentView: View {
 
     private func openSelectedSearchResult() {
         guard let selectedResultID,
-              let note = store.filteredNotes.first(where: { $0.id == selectedResultID }) else { return }
-        openSearchResult(note)
+              let result = store.searchResults.first(where: { $0.id == selectedResultID }) else { return }
+        openSearchResult(result.note)
     }
 
     private func openSearchResult(_ note: VaultNote) {

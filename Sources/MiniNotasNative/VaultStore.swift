@@ -7,7 +7,9 @@ final class VaultStore: ObservableObject {
     @Published private(set) var notes: [VaultNote] = []
     @Published var openNotes: [OpenNote] = []
     @Published var activeNoteID: String?
-    @Published var query = ""
+    @Published var query = "" { didSet { refreshSearchResults() } }
+    @Published var searchInContent = false { didSet { refreshSearchResults() } }
+    @Published private(set) var searchResults: [NoteSearchResult] = []
     @Published var selectedDate = Date()
     @Published var mode: EditorMode = .normal
     @Published var message = ""
@@ -25,12 +27,29 @@ final class VaultStore: ObservableObject {
     var vaultName: String { vaultURL?.lastPathComponent ?? "MiniNotas" }
 
     var filteredNotes: [VaultNote] {
+        searchResults.map(\.note)
+    }
+
+    private func refreshSearchResults() {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-        guard !needle.isEmpty else { return [] }
-        return notes.filter {
-            $0.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(needle)
-            || $0.relativePath.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(needle)
+        guard !needle.isEmpty else {
+            searchResults = []
+            return
+        }
+        let normalizedNeedle = needle.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        searchResults = notes.compactMap { note in
+            let metadataMatches = note.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(normalizedNeedle)
+                || note.relativePath.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(normalizedNeedle)
+            guard searchInContent else {
+                return metadataMatches ? NoteSearchResult(note: note, snippet: nil) : nil
+            }
+            let content = try? String(contentsOfFile: note.path, encoding: .utf8)
+            let matchingLine = content?
+                .split(whereSeparator: \.isNewline)
+                .first { $0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(normalizedNeedle) }
+            guard metadataMatches || matchingLine != nil else { return nil }
+            let snippet = matchingLine.map { String($0).trimmingCharacters(in: .whitespaces) }
+            return NoteSearchResult(note: note, snippet: snippet)
         }
     }
 
@@ -304,7 +323,11 @@ final class VaultStore: ObservableObject {
                 at: vaultURL,
                 includingPropertiesForKeys: [.isRegularFileKey],
                 options: [.skipsHiddenFiles]
-              ) else { notes = []; return }
+              ) else {
+            notes = []
+            refreshSearchResults()
+            return
+        }
 
         var found: [VaultNote] = []
         for case let url as URL in enumerator {
@@ -313,6 +336,7 @@ final class VaultStore: ObservableObject {
             found.append(VaultNote(path: url.path, relativePath: relative))
         }
         notes = found.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        refreshSearchResults()
     }
 
     private func restoreVault() {
