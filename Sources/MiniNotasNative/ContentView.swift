@@ -9,6 +9,7 @@ struct ContentView: View {
     @FocusState private var focus: FocusTarget?
     @State private var selectedResultID: String?
     @State private var pendingD = false
+    @State private var pendingDCount = 1
     @State private var pendingReplace = false
     @State private var pendingReplaceCount = 1
     @State private var countPrefix = ""
@@ -470,11 +471,17 @@ struct ContentView: View {
             enterInsertMode()
         case "d":
             if pendingD {
-                let range = VimEditing.lineRange(in: textView.string, cursor: textView.selectedRange().location)
+                let range = VimEditing.lineRange(
+                    in: textView.string,
+                    cursor: textView.selectedRange().location,
+                    count: pendingDCount
+                )
                 textView.insertText("", replacementRange: range)
                 pendingD = false
+                pendingDCount = 1
             } else {
                 pendingD = true
+                pendingDCount = count
             }
         default:
             return key.count == 1

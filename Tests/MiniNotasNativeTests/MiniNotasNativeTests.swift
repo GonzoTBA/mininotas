@@ -212,6 +212,12 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual((text as NSString).substring(with: range), "dos")
     }
 
+    func testVimDDWithCountSelectsMultipleLines() {
+        let text = "uno\ndos\ntres\ncuatro"
+        let range = VimEditing.lineRange(in: text, cursor: 5, count: 2)
+        XCTAssertEqual((text as NSString).substring(with: range), "dos\ntres\n")
+    }
+
     func testVimReplaceCountDoesNotCrossLineBoundary() {
         let range = VimEditing.replacementRange(in: "abc\ndef", cursor: 1, count: 5)
         XCTAssertEqual(range, NSRange(location: 1, length: 2))

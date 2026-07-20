@@ -34,6 +34,17 @@ enum VimEditing {
         return value.lineRange(for: NSRange(location: safeCursor, length: 0))
     }
 
+    static func lineRange(in text: String, cursor: Int, count: Int) -> NSRange {
+        let value = text as NSString
+        let first = lineRange(in: text, cursor: cursor)
+        var end = NSMaxRange(first)
+        for _ in 1..<max(1, count) {
+            guard end < value.length else { break }
+            end = NSMaxRange(value.lineRange(for: NSRange(location: end, length: 0)))
+        }
+        return NSRange(location: first.location, length: end - first.location)
+    }
+
     static func replacementRange(in text: String, cursor: Int, count: Int) -> NSRange? {
         let source = text as NSString
         guard cursor >= 0, cursor < source.length else { return nil }
