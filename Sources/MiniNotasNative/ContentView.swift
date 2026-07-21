@@ -138,6 +138,11 @@ struct ContentView: View {
                     .tag(note.id)
                     .onTapGesture { openSearchResult(note) }
                     .contextMenu {
+                        Button {
+                            requestRename(of: note)
+                        } label: {
+                            Label(L10n.text("rename_note"), systemImage: "pencil")
+                        }
                         Button(role: .destructive) {
                             requestDeletion(of: note)
                         } label: {
@@ -234,6 +239,11 @@ struct ContentView: View {
                         }
                     }
                     .contextMenu {
+                        Button {
+                            requestRename(of: tab.note)
+                        } label: {
+                            Label(L10n.text("rename_note"), systemImage: "pencil")
+                        }
                         Button(role: .destructive) {
                             requestDeletion(of: tab.note)
                         } label: {
@@ -311,6 +321,13 @@ struct ContentView: View {
         showingDeleteConfirmation = true
     }
 
+    private func requestRename(of note: VaultNote) {
+        NoteRenamePrompt.present(currentTitle: note.title) { title in
+            guard let title else { return }
+            _ = store.rename(noteID: note.id, to: title)
+        }
+    }
+
     private func handleSearchTab() {
         switch SearchFocusRouting.tabDestination(query: store.query, hasResults: !store.searchResults.isEmpty) {
         case .editor:
@@ -381,6 +398,21 @@ struct ContentView: View {
     }
 
     private func handleGlobalKey(_ event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command),
+           let editor = NSApp.keyWindow?.firstResponder as? LiveMarkdownEditor.ModalTextView,
+           let key = event.charactersIgnoringModifiers?.lowercased() {
+            switch key {
+            case "c":
+                editor.copy(nil)
+                return true
+            case "v":
+                store.enterInsertMode()
+                editor.paste(nil)
+                return true
+            default:
+                break
+            }
+        }
         if event.modifierFlags.contains(.command),
            event.charactersIgnoringModifiers?.lowercased() == "c",
            let textView = NSApp.keyWindow?.firstResponder as? NSTextView,

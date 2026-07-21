@@ -19,6 +19,21 @@ struct NoteSearchResult: Identifiable, Hashable {
     var id: String { note.id }
 }
 
+enum MarkdownSyntax {
+    static func isDivider(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed == "---" || trimmed == "***" || trimmed == "___"
+    }
+}
+
+enum ClipboardEditing {
+    static func selectedPlainText(in source: String, range: NSRange) -> String? {
+        guard range.length > 0,
+              NSMaxRange(range) <= (source as NSString).length else { return nil }
+        return (source as NSString).substring(with: range)
+    }
+}
+
 struct OpenNote: Identifiable, Hashable {
     var note: VaultNote
     var content: String

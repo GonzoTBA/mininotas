@@ -276,16 +276,30 @@ final class VaultStore: ObservableObject {
 
     func commitNewNoteTitle(noteID: String) {
         guard renamingNoteID == noteID,
-              let openIndex = openNotes.firstIndex(where: { $0.id == noteID }) else { return }
-        let oldNote = openNotes[openIndex].note
-        let titleWasChanged: Bool
-        var title = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+              let oldNote = notes.first(where: { $0.id == noteID }) else { return }
+        let titleWasChanged = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            .localizedCaseInsensitiveCompare(oldNote.title) != .orderedSame
+        guard let renamedID = rename(noteID: noteID, to: titleDraft, allowEmptyTitle: true) else { return }
+        provisionalNoteIDs.remove(renamedID)
+        if !titleWasChanged { provisionalNoteIDs.insert(renamedID) }
+        renamingNoteID = nil
+        titleDraft = notes.first(where: { $0.id == renamedID })?.title ?? titleDraft
+        persistTabs()
+    }
+
+    @discardableResult
+    func rename(noteID: String, to rawTitle: String, allowEmptyTitle: Bool = false) -> String? {
+        guard let oldNote = notes.first(where: { $0.id == noteID }) else { return nil }
+        var title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if title.lowercased().hasSuffix(".md") { title.removeLast(3) }
         title = title.replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.isEmpty { title = oldNote.title }
-        titleWasChanged = title.localizedCaseInsensitiveCompare(oldNote.title) != .orderedSame
+        if title.isEmpty, allowEmptyTitle { title = oldNote.title }
+        guard !title.isEmpty else {
+            message = L10n.text("note_rename_failed")
+            return nil
+        }
 
         let oldURL = URL(fileURLWithPath: oldNote.path)
         var newURL = oldURL.deletingLastPathComponent().appendingPathComponent("\(title).md")
@@ -295,7 +309,7 @@ final class VaultStore: ObservableObject {
                 try FileManager.default.moveItem(at: oldURL, to: newURL)
             } catch {
                 message = L10n.text("note_rename_failed")
-                return
+                return nil
             }
         }
 
@@ -307,14 +321,13 @@ final class VaultStore: ObservableObject {
         }
         let renamed = VaultNote(path: newURL.path, relativePath: relativePath)
         if let noteIndex = notes.firstIndex(where: { $0.id == noteID }) { notes[noteIndex] = renamed }
-        openNotes[openIndex].note = renamed
-        activeNoteID = renamed.id
-        provisionalNoteIDs.remove(noteID)
-        if !titleWasChanged { provisionalNoteIDs.insert(renamed.id) }
-        renamingNoteID = nil
-        titleDraft = renamed.title
+        if let openIndex = openNotes.firstIndex(where: { $0.id == noteID }) { openNotes[openIndex].note = renamed }
+        if activeNoteID == noteID { activeNoteID = renamed.id }
+        if provisionalNoteIDs.remove(noteID) != nil { provisionalNoteIDs.insert(renamed.id) }
         notes.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        refreshSearchResults()
         persistTabs()
+        return renamed.id
     }
 
     private func scanNotes() {

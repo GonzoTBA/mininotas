@@ -2,6 +2,17 @@ import XCTest
 @testable import MiniNotasNative
 
 final class MiniNotasNativeTests: XCTestCase {
+    func testMarkdownDividerSyntax() {
+        XCTAssertTrue(MarkdownSyntax.isDivider("---"))
+        XCTAssertTrue(MarkdownSyntax.isDivider("  ***  "))
+        XCTAssertFalse(MarkdownSyntax.isDivider("--"))
+    }
+
+    func testClipboardReturnsSelectedPlainText() {
+        XCTAssertEqual(ClipboardEditing.selectedPlainText(in: "uno dos", range: NSRange(location: 4, length: 3)), "dos")
+        XCTAssertNil(ClipboardEditing.selectedPlainText(in: "uno", range: NSRange(location: 0, length: 0)))
+    }
+
     @MainActor
     func testDeepSearchFindsBodyTextAndShowsContext() throws {
         let suiteName = "MiniNotasDeepSearchTests.\(UUID().uuidString)"
@@ -95,6 +106,29 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual(store.activeNote?.note.title, "Proyecto nuevo")
         XCTAssertEqual(store.openNotes.count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(store.activeNote?.note.path)))
+    }
+
+    @MainActor
+    func testRenameExistingNotePreservesContentAndOpenTab() throws {
+        let suiteName = "MiniNotasExistingRenameTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let vault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MiniNotasExistingRename-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        try "contenido importante".write(to: vault.appendingPathComponent("Antes.md"), atomically: true, encoding: .utf8)
+
+        let store = VaultStore(defaults: defaults)
+        store.loadVault(vault, restoreTabs: false)
+        let note = try XCTUnwrap(store.notes.first)
+        store.open(note)
+        let renamedID = try XCTUnwrap(store.rename(noteID: note.id, to: "Después"))
+
+        XCTAssertEqual(store.activeNoteID, renamedID)
+        XCTAssertEqual(store.activeNote?.note.title, "Después")
+        XCTAssertEqual(store.activeNote?.content, "contenido importante")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vault.appendingPathComponent("Después.md").path))
     }
 
     @MainActor

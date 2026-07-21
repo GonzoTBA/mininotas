@@ -85,6 +85,21 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             }
         }
 
+        override func copy(_ sender: Any?) {
+            guard let text = ClipboardEditing.selectedPlainText(in: string, range: selectedRange()) else { return }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+
+        override func paste(_ sender: Any?) {
+            guard let text = NSPasteboard.general.string(forType: .string) else {
+                super.paste(sender)
+                return
+            }
+            insertText(text, replacementRange: selectedRange())
+        }
+
         override func insertTab(_ sender: Any?) {
             guard editorMode == .insert, adjustBulletIndent(by: 2) else {
                 super.insertTab(sender)
@@ -125,6 +140,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
+            drawMarkdownDividers()
             guard editorMode == .normal, window?.firstResponder === self,
                   let layoutManager, let textContainer else { return }
             let location = min(selectedRange().location, (string as NSString).length)
@@ -152,6 +168,28 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if cursor.height < 4 { cursor.size.height = font?.boundingRectForFont.height ?? 18 }
             NSColor.controlAccentColor.withAlphaComponent(0.42).setFill()
             cursor.fill()
+        }
+
+        private func drawMarkdownDividers() {
+            guard let layoutManager, let textContainer else { return }
+            let source = string as NSString
+            let activeLine = source.lineRange(for: NSRange(location: min(selectedRange().location, source.length), length: 0))
+            var location = 0
+            while location < source.length {
+                let range = source.lineRange(for: NSRange(location: location, length: 0))
+                let line = source.substring(with: range).trimmingCharacters(in: .newlines)
+                defer { location = NSMaxRange(range) }
+                guard MarkdownSyntax.isDivider(line), NSIntersectionRange(range, activeLine).length == 0 else { continue }
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                rect.origin.x += textContainerOrigin.x + textContainerInset.width
+                rect.origin.y += textContainerOrigin.y
+                rect.origin.y = rect.midY
+                rect.size.width = max(0, bounds.width - textContainerInset.width * 2)
+                rect.size.height = 1
+                NSColor.separatorColor.setFill()
+                rect.fill()
+            }
         }
 
         private var emptyLineCursorWidth: CGFloat {
@@ -213,6 +251,14 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private func styleLine(_ line: String, range: NSRange, active: Bool, storage: NSTextStorage) {
             let nsLine = line as NSString
+            if MarkdownSyntax.isDivider(line), !active {
+                let dividerParagraph = NSMutableParagraphStyle()
+                dividerParagraph.minimumLineHeight = max(16, parent.fontSize * 0.8)
+                dividerParagraph.maximumLineHeight = max(16, parent.fontSize * 0.8)
+                storage.addAttribute(.paragraphStyle, value: dividerParagraph, range: range)
+                conceal(contentRange(range, lineLength: nsLine.length), in: storage)
+                return
+            }
             let headingPattern = #"^(#{1,6})\s+"#
             if let match = firstMatch(headingPattern, in: line) {
                 let level = match.range(at: 1).length

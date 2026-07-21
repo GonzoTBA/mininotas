@@ -40,3 +40,5 @@
 "note_deleted" = "Note moved to the Trash";
 "cancel" = "Cancel";
 "search_body_tooltip" = "Search note bodies";
+"rename_note" = "Rename…";
+"note_title" = "Note name";

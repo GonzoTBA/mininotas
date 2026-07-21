@@ -40,3 +40,5 @@
 "note_deleted" = "Notiz in den Papierkorb verschoben";
 "cancel" = "Abbrechen";
 "search_body_tooltip" = "Im Notiztext suchen";
+"rename_note" = "Umbenennen…";
+"note_title" = "Notizname";

@@ -53,7 +53,7 @@ struct MarkdownDocument {
                     index += 1
                 }
                 append(.code(code.joined(separator: "\n")))
-            } else if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            } else if MarkdownSyntax.isDivider(trimmed) {
                 flushParagraph()
                 append(.divider)
             } else if let heading = Self.heading(from: line) {
