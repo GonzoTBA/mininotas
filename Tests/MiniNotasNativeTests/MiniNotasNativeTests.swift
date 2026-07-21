@@ -289,6 +289,18 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual(MarkdownListEditing.bulletPrefix(in: "* Elemento"), "* ")
     }
 
+    func testOrderedListContinuationIncrementsAndPreservesIndentation() {
+        XCTAssertEqual(MarkdownListEditing.orderedPrefix(in: "  12. Elemento"), "  12. ")
+        XCTAssertEqual(MarkdownListEditing.continuationPrefix(in: "  12. Elemento"), "  13. ")
+        XCTAssertTrue(MarkdownListEditing.isEmptyListItem("  12. "))
+    }
+
+    func testNestedOrderedListUsesHierarchicalNumbers() {
+        XCTAssertEqual(MarkdownListEditing.nestedOrderedPrefix(in: "1. Elemento"), "  1.1. ")
+        XCTAssertEqual(MarkdownListEditing.continuationPrefix(in: "  1.1. Elemento"), "  1.2. ")
+        XCTAssertEqual(MarkdownListEditing.outdentedOrderedPrefix(in: "  1.2. Elemento"), "1. ")
+    }
+
     func testEmptyBulletEndsList() {
         XCTAssertTrue(MarkdownListEditing.isEmptyBullet("  - "))
         XCTAssertFalse(MarkdownListEditing.isEmptyBullet("  - Texto"))

@@ -94,9 +94,58 @@ enum MarkdownListEditing {
         return (line as NSString).substring(with: match.range(at: 1))
     }
 
+    static func orderedPrefix(in line: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"^(\s*)((?:\d+\.)+)\s+"#),
+              let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { return nil }
+        return (line as NSString).substring(with: match.range)
+    }
+
+    static func orderedComponents(in line: String) -> (indentation: String, numbers: [Int])? {
+        guard let regex = try? NSRegularExpression(pattern: #"^(\s*)((?:\d+\.)+)\s+"#),
+              let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { return nil }
+        let source = line as NSString
+        let indentation = source.substring(with: match.range(at: 1))
+        let marker = source.substring(with: match.range(at: 2))
+        let numbers = marker.split(separator: ".").compactMap { Int($0) }
+        return numbers.isEmpty ? nil : (indentation, numbers)
+    }
+
+    static func orderedPrefix(indentation: String, numbers: [Int]) -> String {
+        indentation + numbers.map(String.init).joined(separator: ".") + ". "
+    }
+
+    static func continuationPrefix(in line: String) -> String? {
+        if let prefix = bulletPrefix(in: line) { return prefix }
+        guard let ordered = orderedComponents(in: line) else { return nil }
+        var numbers = ordered.numbers
+        numbers[numbers.count - 1] += 1
+        return orderedPrefix(indentation: ordered.indentation, numbers: numbers)
+    }
+
+    static func listPrefix(in line: String) -> String? {
+        bulletPrefix(in: line) ?? orderedPrefix(in: line)
+    }
+
     static func isEmptyBullet(_ line: String) -> Bool {
         guard let prefix = bulletPrefix(in: line) else { return false }
         return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    static func isEmptyListItem(_ line: String) -> Bool {
+        guard let prefix = listPrefix(in: line) else { return false }
+        return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    static func nestedOrderedPrefix(in line: String) -> String? {
+        guard let ordered = orderedComponents(in: line) else { return nil }
+        return orderedPrefix(indentation: ordered.indentation + "  ", numbers: ordered.numbers + [1])
+    }
+
+    static func outdentedOrderedPrefix(in line: String) -> String? {
+        guard let ordered = orderedComponents(in: line) else { return nil }
+        let indentation = String(ordered.indentation.dropFirst(min(2, ordered.indentation.count)))
+        let numbers = ordered.numbers.count > 1 ? Array(ordered.numbers.dropLast()) : ordered.numbers
+        return orderedPrefix(indentation: indentation, numbers: numbers)
     }
 }
 

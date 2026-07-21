@@ -118,12 +118,8 @@ struct MarkdownDocument {
     private static func orderedItem(from line: String) -> ListItem? {
         let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
         let remainder = line.dropFirst(leading.count)
-        guard let dot = remainder.firstIndex(of: "."),
-              !remainder[..<dot].isEmpty,
-              remainder[..<dot].allSatisfy(\.isNumber),
-              remainder.index(after: dot) < remainder.endIndex,
-              remainder[remainder.index(after: dot)] == " " else { return nil }
-        let textStart = remainder.index(dot, offsetBy: 2)
+        guard let match = try? NSRegularExpression(pattern: #"^(?:\d+\.)+\s+"#).firstMatch(in: String(remainder), range: NSRange(location: 0, length: (String(remainder) as NSString).length)) else { return nil }
+        let textStart = remainder.index(remainder.startIndex, offsetBy: match.range.length)
         return ListItem(depth: indentationDepth(leading), text: String(remainder[textStart...]))
     }
 

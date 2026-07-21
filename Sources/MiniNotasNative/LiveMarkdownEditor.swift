@@ -72,16 +72,16 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             let cursor = selectedRange().location
             let lineRange = source.lineRange(for: NSRange(location: min(cursor, source.length), length: 0))
             let line = source.substring(with: lineRange).trimmingCharacters(in: .newlines)
-            guard let prefix = MarkdownListEditing.bulletPrefix(in: line) else {
+            guard let prefix = MarkdownListEditing.listPrefix(in: line) else {
                 super.insertNewline(sender)
                 return
             }
-            if MarkdownListEditing.isEmptyBullet(line) {
+            if MarkdownListEditing.isEmptyListItem(line) {
                 let prefixRange = NSRange(location: lineRange.location, length: (prefix as NSString).length)
                 insertText("", replacementRange: prefixRange)
             } else {
                 super.insertNewline(sender)
-                insertText(prefix, replacementRange: selectedRange())
+                insertText(MarkdownListEditing.continuationPrefix(in: line) ?? prefix, replacementRange: selectedRange())
             }
         }
 
@@ -119,7 +119,20 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             let selection = selectedRange()
             let lineRange = source.lineRange(for: NSRange(location: min(selection.location, source.length), length: 0))
             let line = source.substring(with: lineRange).trimmingCharacters(in: .newlines)
-            guard MarkdownListEditing.bulletPrefix(in: line) != nil else { return false }
+            guard MarkdownListEditing.listPrefix(in: line) != nil else { return false }
+            if let prefix = MarkdownListEditing.orderedPrefix(in: line) {
+                let replacement: String
+                if amount > 0 {
+                    replacement = MarkdownListEditing.nestedOrderedPrefix(in: line) ?? "  \(prefix)"
+                } else {
+                    replacement = MarkdownListEditing.outdentedOrderedPrefix(in: line) ?? prefix
+                }
+                let prefixRange = NSRange(location: lineRange.location, length: (prefix as NSString).length)
+                insertText(replacement, replacementRange: prefixRange)
+                let delta = (replacement as NSString).length - prefixRange.length
+                setSelectedRange(NSRange(location: max(lineRange.location, selection.location + delta), length: selection.length))
+                return true
+            }
             if amount > 0 {
                 insertText("  ", replacementRange: NSRange(location: lineRange.location, length: 0))
                 setSelectedRange(NSRange(location: selection.location + 2, length: selection.length))
@@ -281,6 +294,16 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 let marker = bullet.range.location + bullet.range(at: 1).length
                 storage.addAttribute(.glyphInfo, value: glyphInfo, range: NSRange(location: range.location + marker, length: 1))
                 }
+            } else if let ordered = firstMatch(#"^(\s*)((?:\d+\.)+)\s+"#, in: line) {
+                let whitespace = ordered.range(at: 1).length
+                let markerWidth = ordered.range.length - whitespace
+                let depth = CGFloat(whitespace / 2)
+                let listParagraph = NSMutableParagraphStyle()
+                listParagraph.lineSpacing = parent.lineSpacing
+                listParagraph.paragraphSpacing = 3 + parent.lineSpacing
+                listParagraph.firstLineHeadIndent = 12 + depth * 18
+                listParagraph.headIndent = 30 + depth * 18 + CGFloat(max(0, markerWidth - 3)) * parent.fontSize * 0.5
+                storage.addAttribute(.paragraphStyle, value: listParagraph, range: contentRange(range, lineLength: nsLine.length))
             }
 
             styleInline(#"\*\*(.+?)\*\*|__(.+?)__"#, in: line, lineRange: range, storage: storage, font: NSFont.boldSystemFont(ofSize: parent.fontSize), active: active)
