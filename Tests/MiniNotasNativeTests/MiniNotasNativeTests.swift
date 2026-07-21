@@ -284,6 +284,13 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertNil(VimEditing.replacementRange(in: "abc", cursor: 3, count: 1))
     }
 
+    func testVimAppendMovesAfterCharacterWithoutCrossingLine() {
+        XCTAssertEqual(VimEditing.appendPosition(in: "abc\n", cursor: 1), 2)
+        XCTAssertEqual(VimEditing.appendPosition(in: "abc\n", cursor: 2), 3)
+        XCTAssertEqual(VimEditing.appendPosition(in: "abc\n", cursor: 3), 3)
+        XCTAssertEqual(VimEditing.appendPosition(in: "", cursor: 0), 0)
+    }
+
     func testBulletContinuationPreservesIndentation() {
         XCTAssertEqual(MarkdownListEditing.bulletPrefix(in: "    - Elemento"), "    - ")
         XCTAssertEqual(MarkdownListEditing.bulletPrefix(in: "* Elemento"), "* ")

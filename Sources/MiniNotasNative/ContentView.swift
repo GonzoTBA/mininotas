@@ -493,6 +493,10 @@ struct ContentView: View {
         if key != "d" { pendingD = false }
         switch key {
         case "i": enterInsertMode()
+        case "a":
+            let appendPosition = VimEditing.appendPosition(in: textView.string, cursor: textView.selectedRange().location)
+            textView.setSelectedRange(NSRange(location: appendPosition, length: 0))
+            enterInsertMode()
         case "h": repeatCommand(count) { textView.moveLeft(nil) }
         case "j": repeatCommand(count) { textView.moveDown(nil) }
         case "k": repeatCommand(count) { textView.moveUp(nil) }

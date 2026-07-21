@@ -79,6 +79,20 @@ enum VimEditing {
         let length = min(max(1, count), available)
         return length > 0 ? NSRange(location: cursor, length: length) : nil
     }
+
+    static func appendPosition(in text: String, cursor: Int) -> Int {
+        let source = text as NSString
+        guard source.length > 0 else { return 0 }
+        let safeCursor = min(max(0, cursor), source.length)
+        guard safeCursor < source.length else { return source.length }
+        let lineRange = source.lineRange(for: NSRange(location: safeCursor, length: 0))
+        var lineContentEnd = NSMaxRange(lineRange)
+        if lineContentEnd > lineRange.location,
+           source.substring(with: NSRange(location: lineContentEnd - 1, length: 1)) == "\n" {
+            lineContentEnd -= 1
+        }
+        return min(safeCursor + 1, lineContentEnd)
+    }
 }
 
 enum CopyEditing {
