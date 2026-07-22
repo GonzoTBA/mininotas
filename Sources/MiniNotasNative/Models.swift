@@ -34,6 +34,18 @@ enum ClipboardEditing {
     }
 }
 
+enum CalendarDayTracking {
+    static func shouldAdvanceSelectedDate(
+        selectedDate: Date,
+        observedDay: Date,
+        currentDate: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> Bool {
+        !calendar.isDate(observedDay, inSameDayAs: currentDate)
+            && calendar.isDate(selectedDate, inSameDayAs: observedDay)
+    }
+}
+
 struct OpenNote: Identifiable, Hashable {
     var note: VaultNote
     var content: String

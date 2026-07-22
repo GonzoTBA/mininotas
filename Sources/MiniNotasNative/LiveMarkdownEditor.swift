@@ -195,10 +195,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 guard MarkdownSyntax.isDivider(line), NSIntersectionRange(range, activeLine).length == 0 else { continue }
                 let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
                 var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-                rect.origin.x += textContainerOrigin.x + textContainerInset.width
+                rect.origin.x = textContainerOrigin.x
                 rect.origin.y += textContainerOrigin.y
                 rect.origin.y = rect.midY
-                rect.size.width = max(0, bounds.width - textContainerInset.width * 2)
+                rect.size.width = max(0, textContainer.size.width)
                 rect.size.height = 1
                 NSColor.separatorColor.setFill()
                 rect.fill()

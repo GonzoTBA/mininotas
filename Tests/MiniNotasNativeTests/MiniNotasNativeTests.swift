@@ -13,6 +13,19 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertNil(ClipboardEditing.selectedPlainText(in: "uno", range: NSRange(location: 0, length: 0)))
     }
 
+    func testCalendarAdvancesOnlyWhenFollowingToday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let yesterday = Date(timeIntervalSince1970: 1_784_630_400)
+        let today = Date(timeIntervalSince1970: 1_784_716_800)
+        XCTAssertTrue(CalendarDayTracking.shouldAdvanceSelectedDate(
+            selectedDate: yesterday, observedDay: yesterday, currentDate: today, calendar: calendar
+        ))
+        XCTAssertFalse(CalendarDayTracking.shouldAdvanceSelectedDate(
+            selectedDate: Date(timeIntervalSince1970: 1_784_544_000), observedDay: yesterday, currentDate: today, calendar: calendar
+        ))
+    }
+
     @MainActor
     func testDeepSearchFindsBodyTextAndShowsContext() throws {
         let suiteName = "MiniNotasDeepSearchTests.\(UUID().uuidString)"

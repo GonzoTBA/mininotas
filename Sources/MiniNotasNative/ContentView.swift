@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct ContentView: View {
     private enum FocusTarget: Hashable { case search, results, editor }
@@ -15,6 +16,8 @@ struct ContentView: View {
     @State private var countPrefix = ""
     @State private var notePendingDeletion: VaultNote?
     @State private var showingDeleteConfirmation = false
+    @State private var observedCalendarDay = Date()
+    private let calendarRefreshTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,6 +62,10 @@ struct ContentView: View {
         }
         .onChange(of: store.renamingNoteID) {
             if store.renamingNoteID != nil { focus = nil }
+        }
+        .onReceive(calendarRefreshTimer) { refreshCalendarDay(with: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshCalendarDay(with: Date())
         }
         .confirmationDialog(
             notePendingDeletion.map { L10n.format("delete_note_confirmation", $0.title) } ?? L10n.text("delete_note"),
@@ -259,12 +266,7 @@ struct ContentView: View {
 
     private var rightSidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(L10n.text("calendar")).font(.headline)
-                Spacer()
-                Button(L10n.text("today")) { store.selectedDate = Date() }
-                    .buttonStyle(.link)
-            }
+            Text(L10n.text("calendar")).font(.headline)
             CalendarGridView(selectedDate: $store.selectedDate)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("calendar")
@@ -277,6 +279,19 @@ struct ContentView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(14)
         .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private func refreshCalendarDay(with date: Date) {
+        let calendar = Calendar.autoupdatingCurrent
+        let shouldAdvance = CalendarDayTracking.shouldAdvanceSelectedDate(
+            selectedDate: store.selectedDate,
+            observedDay: observedCalendarDay,
+            currentDate: date,
+            calendar: calendar
+        )
+        guard !calendar.isDate(observedCalendarDay, inSameDayAs: date) else { return }
+        observedCalendarDay = date
+        if shouldAdvance { store.selectedDate = date }
     }
 
     private var statusBar: some View {
