@@ -27,6 +27,24 @@ final class MiniNotasNativeTests: XCTestCase {
     }
 
     @MainActor
+    func testRefreshingVaultContentsFindsNewExternalNote() throws {
+        let suiteName = "MiniNotasVaultRefreshTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let vault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MiniNotasVaultRefresh-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let store = VaultStore(defaults: defaults)
+        store.loadVault(vault, restoreTabs: false)
+        try "Nueva nota externa".write(to: vault.appendingPathComponent("Externa.md"), atomically: true, encoding: .utf8)
+        store.refreshVaultContents()
+
+        XCTAssertEqual(store.notes.map(\.title), ["Externa"])
+    }
+
+    @MainActor
     func testDeepSearchFindsBodyTextAndShowsContext() throws {
         let suiteName = "MiniNotasDeepSearchTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

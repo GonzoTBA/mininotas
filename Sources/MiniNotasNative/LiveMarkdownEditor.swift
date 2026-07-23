@@ -236,7 +236,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             let baseFont = NSFont.systemFont(ofSize: parent.fontSize)
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = parent.lineSpacing
-            paragraph.paragraphSpacing = 8 + parent.lineSpacing
+            paragraph.paragraphSpacing = 0
 
             isStyling = true
             storage.beginEditing()
@@ -285,7 +285,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 let depth = CGFloat(whitespace / 2)
                 let listParagraph = NSMutableParagraphStyle()
                 listParagraph.lineSpacing = parent.lineSpacing
-                listParagraph.paragraphSpacing = 3 + parent.lineSpacing
+                listParagraph.paragraphSpacing = 0
                 listParagraph.firstLineHeadIndent = 12 + depth * 18
                 listParagraph.headIndent = 30 + depth * 18
                 storage.addAttribute(.paragraphStyle, value: listParagraph, range: contentRange(range, lineLength: nsLine.length))
@@ -300,7 +300,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 let depth = CGFloat(whitespace / 2)
                 let listParagraph = NSMutableParagraphStyle()
                 listParagraph.lineSpacing = parent.lineSpacing
-                listParagraph.paragraphSpacing = 3 + parent.lineSpacing
+                listParagraph.paragraphSpacing = 0
                 listParagraph.firstLineHeadIndent = 12 + depth * 18
                 listParagraph.headIndent = 30 + depth * 18 + CGFloat(max(0, markerWidth - 3)) * parent.fontSize * 0.5
                 storage.addAttribute(.paragraphStyle, value: listParagraph, range: contentRange(range, lineLength: nsLine.length))

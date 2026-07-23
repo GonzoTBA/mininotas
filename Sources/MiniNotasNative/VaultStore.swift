@@ -249,6 +249,10 @@ final class VaultStore: ObservableObject {
         if let note = notes.first(where: { $0.path == url.path }) { open(note) }
     }
 
+    func refreshVaultContents() {
+        scanNotes()
+    }
+
     func createNote() {
         guard let vaultURL else { return }
         let url = NoteNaming.availableURL(in: vaultURL, baseName: L10n.text("untitled_note"))
@@ -348,7 +352,8 @@ final class VaultStore: ObservableObject {
             let relative = String(url.path.dropFirst(vaultURL.path.count + 1))
             found.append(VaultNote(path: url.path, relativePath: relative))
         }
-        notes = found.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        let scannedNotes = found.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        if scannedNotes != notes { notes = scannedNotes }
         refreshSearchResults()
     }
 

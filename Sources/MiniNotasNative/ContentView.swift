@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var showingDeleteConfirmation = false
     @State private var observedCalendarDay = Date()
     private let calendarRefreshTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+    private let vaultRefreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,6 +65,9 @@ struct ContentView: View {
             if store.renamingNoteID != nil { focus = nil }
         }
         .onReceive(calendarRefreshTimer) { refreshCalendarDay(with: $0) }
+        .onReceive(vaultRefreshTimer) { _ in
+            if store.vaultURL != nil { store.refreshVaultContents() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshCalendarDay(with: Date())
         }
@@ -143,7 +147,7 @@ struct ContentView: View {
                     }
                     .contentShape(Rectangle())
                     .tag(note.id)
-                    .onTapGesture { openSearchResult(note) }
+                    .simultaneousGesture(TapGesture().onEnded { openSearchResult(note) })
                     .contextMenu {
                         Button {
                             requestRename(of: note)
