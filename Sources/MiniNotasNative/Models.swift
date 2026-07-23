@@ -26,6 +26,14 @@ enum MarkdownSyntax {
     }
 }
 
+enum MarkdownLinkSyntax {
+    static func destination(in markdown: String) -> URL? {
+        guard let regex = try? NSRegularExpression(pattern: #"^\[[^\]]+\]\((https?://[^\s)]+)\)$"#),
+              let match = regex.firstMatch(in: markdown, range: NSRange(location: 0, length: (markdown as NSString).length)) else { return nil }
+        return URL(string: (markdown as NSString).substring(with: match.range(at: 1)))
+    }
+}
+
 enum ClipboardEditing {
     static func selectedPlainText(in source: String, range: NSRange) -> String? {
         guard range.length > 0,

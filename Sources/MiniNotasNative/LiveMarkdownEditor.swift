@@ -20,6 +20,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         textView.isRichText = false
         textView.isEditable = true
         textView.isSelectable = true
+        textView.isAutomaticLinkDetectionEnabled = true
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 0, height: 4)
@@ -309,6 +310,43 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             styleInline(#"\*\*(.+?)\*\*|__(.+?)__"#, in: line, lineRange: range, storage: storage, font: NSFont.boldSystemFont(ofSize: parent.fontSize), active: active)
             styleInline(#"(?<!\*)\*([^*]+?)\*(?!\*)|(?<!_)_([^_]+?)_(?!_)"#, in: line, lineRange: range, storage: storage, font: NSFontManager.shared.convert(NSFont.systemFont(ofSize: parent.fontSize), toHaveTrait: .italicFontMask), active: active)
             styleInline(#"`([^`]+)`"#, in: line, lineRange: range, storage: storage, font: NSFont.monospacedSystemFont(ofSize: parent.fontSize * 0.95, weight: .regular), active: active)
+            styleLinks(in: line, lineRange: range, storage: storage, active: active)
+        }
+
+        private func styleLinks(in line: String, lineRange: NSRange, storage: NSTextStorage, active: Bool) {
+            guard !active else { return }
+            let source = line as NSString
+            let fullRange = NSRange(location: 0, length: source.length)
+            let linkAttributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: NSColor.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+
+            if let bareURLRegex = try? NSRegularExpression(pattern: #"https?://[^\s<>()]+"#) {
+                for match in bareURLRegex.matches(in: line, range: fullRange) {
+                    let value = source.substring(with: match.range)
+                    guard let url = URL(string: value) else { continue }
+                    var attributes = linkAttributes
+                    attributes[.link] = url
+                    storage.addAttributes(attributes, range: NSRange(location: lineRange.location + match.range.location, length: match.range.length))
+                }
+            }
+
+            guard let markdownLinkRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\((https?://[^\s)]+)\)"#) else { return }
+            for match in markdownLinkRegex.matches(in: line, range: fullRange) {
+                let labelRange = match.range(at: 1)
+                let urlRange = match.range(at: 2)
+                guard labelRange.location != NSNotFound,
+                      urlRange.location != NSNotFound,
+                      let url = URL(string: source.substring(with: urlRange)) else { continue }
+                var attributes = linkAttributes
+                attributes[.link] = url
+                let absoluteLabelRange = NSRange(location: lineRange.location + labelRange.location, length: labelRange.length)
+                storage.addAttributes(attributes, range: absoluteLabelRange)
+                conceal(NSRange(location: lineRange.location + match.range.location, length: labelRange.location - match.range.location), in: storage)
+                let suffixStart = NSMaxRange(labelRange)
+                conceal(NSRange(location: lineRange.location + suffixStart, length: NSMaxRange(match.range) - suffixStart), in: storage)
+            }
         }
 
         private func styleInline(_ pattern: String, in line: String, lineRange: NSRange, storage: NSTextStorage, font: NSFont, active: Bool) {
@@ -342,6 +380,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private func firstMatch(_ pattern: String, in string: String) -> NSTextCheckingResult? {
             try? NSRegularExpression(pattern: pattern).firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length))
+        }
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            guard parent.mode != .insert,
+                  let url = link as? URL else { return false }
+            NSWorkspace.shared.open(url)
+            return true
         }
     }
 }

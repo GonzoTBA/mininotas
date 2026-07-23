@@ -380,10 +380,12 @@ final class VaultStore: ObservableObject {
         let watcher = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor,
             eventMask: [.write, .rename, .delete, .extend, .attrib],
-            queue: .global(qos: .utility)
+            queue: .main
         )
         watcher.setEventHandler { [weak self] in
-            Task { @MainActor in self?.scheduleVaultRefresh() }
+            MainActor.assumeIsolated {
+                self?.scheduleVaultRefresh()
+            }
         }
         watcher.setCancelHandler { Darwin.close(descriptor) }
         vaultWatcher = watcher

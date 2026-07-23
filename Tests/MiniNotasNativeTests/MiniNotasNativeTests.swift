@@ -8,6 +8,11 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertFalse(MarkdownSyntax.isDivider("--"))
     }
 
+    func testMarkdownLinkDestination() {
+        XCTAssertEqual(MarkdownLinkSyntax.destination(in: "[OpenAI](https://openai.com/docs)")?.absoluteString, "https://openai.com/docs")
+        XCTAssertNil(MarkdownLinkSyntax.destination(in: "[sin enlace]"))
+    }
+
     func testClipboardReturnsSelectedPlainText() {
         XCTAssertEqual(ClipboardEditing.selectedPlainText(in: "uno dos", range: NSRange(location: 4, length: 3)), "dos")
         XCTAssertNil(ClipboardEditing.selectedPlainText(in: "uno", range: NSRange(location: 0, length: 0)))
