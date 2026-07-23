@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 @MainActor
@@ -17,12 +18,15 @@ final class VaultStore: ObservableObject {
     @Published var titleDraft = ""
 
     private let defaults: UserDefaults
+    private let observesExternalChanges: Bool
     private let vaultKey = "native.vaultPath"
     private let tabsKey = "native.openTabs"
     private let activeKey = "native.activeTab"
     private let provisionalKey = "native.provisionalNotes"
     private var pendingSaves: [String: Task<Void, Never>] = [:]
+    private var pendingVaultRefresh: Task<Void, Never>?
     private var provisionalNoteIDs: Set<String> = []
+    private var vaultWatcher: DispatchSourceFileSystemObject?
 
     var vaultName: String { vaultURL?.lastPathComponent ?? "MiniNotas" }
 
@@ -63,9 +67,16 @@ final class VaultStore: ObservableObject {
         return openNotes.firstIndex(where: { $0.id == activeNoteID })
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, observesExternalChanges: Bool? = nil) {
         self.defaults = defaults
+        self.observesExternalChanges = observesExternalChanges
+            ?? !Bundle.allBundles.contains(where: { $0.bundleURL.pathExtension == "xctest" })
         restoreVault()
+    }
+
+    deinit {
+        pendingVaultRefresh?.cancel()
+        vaultWatcher?.cancel()
     }
 
     func chooseVault() {
@@ -84,6 +95,7 @@ final class VaultStore: ObservableObject {
         vaultURL = url.standardizedFileURL
         defaults.set(vaultURL?.path, forKey: vaultKey)
         scanNotes()
+        startWatchingVault()
         if restoreTabs { restoreOpenTabs() }
         else {
             openNotes = []
@@ -355,6 +367,36 @@ final class VaultStore: ObservableObject {
         let scannedNotes = found.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         if scannedNotes != notes { notes = scannedNotes }
         refreshSearchResults()
+    }
+
+    private func startWatchingVault() {
+        vaultWatcher?.cancel()
+        vaultWatcher = nil
+        pendingVaultRefresh?.cancel()
+        guard observesExternalChanges, let vaultURL else { return }
+        let descriptor = Darwin.open(vaultURL.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+
+        let watcher = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor,
+            eventMask: [.write, .rename, .delete, .extend, .attrib],
+            queue: .global(qos: .utility)
+        )
+        watcher.setEventHandler { [weak self] in
+            Task { @MainActor in self?.scheduleVaultRefresh() }
+        }
+        watcher.setCancelHandler { Darwin.close(descriptor) }
+        vaultWatcher = watcher
+        watcher.resume()
+    }
+
+    private func scheduleVaultRefresh() {
+        pendingVaultRefresh?.cancel()
+        pendingVaultRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.refreshVaultContents()
+        }
     }
 
     private func restoreVault() {
