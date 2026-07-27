@@ -42,3 +42,4 @@
 "search_body_tooltip" = "Busca en el cuerpo de las notas";
 "rename_note" = "Cambiar nombre…";
 "note_title" = "Nombre de la nota";
+"encrypt_replace" = "Cifrar y reemplazar…";

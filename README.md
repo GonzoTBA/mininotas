@@ -20,6 +20,8 @@ Abre directamente una bóveda de Obsidian existente: tus notas siguen siendo arc
 - Cierre de solapas con `⌘W` y navegación con `⌘1`…`⌘9`.
 - Copia de fragmentos seleccionados con `⌘C`.
 - Eliminación segura desde resultados o solapas, con confirmación y traslado a la Papelera.
+- Compatibilidad con notas cifradas `.mdenc` de Meld Encrypt 2.x: apertura, edición y guardado sin descifrar nunca el archivo en disco.
+- Cifrado explícito de una nota mediante el menú contextual: **Cifrar y reemplazar…**.
 - Tamaño de letra e interlineado configurables.
 - Adaptación a la apariencia clara y oscura.
 - Interfaz localizada en español, alemán e inglés.
@@ -54,6 +56,14 @@ open /Applications/MiniNotas.app
 ## Privacidad y formato de datos
 
 MiniNotas trabaja directamente sobre los archivos Markdown de la bóveda seleccionada. Antes de probar software en desarrollo con notas importantes, es recomendable mantener una copia de seguridad de la bóveda.
+
+### Notas cifradas compatibles con Meld Encrypt
+
+MiniNotas reconoce archivos `.mdenc` creados por el plugin [Meld Encrypt](https://github.com/meld-cp/obsidian-encrypt) 2.x, incluido el formato usado por la versión 2.4.5. Las notas se descifran sólo en memoria al abrirlas y se vuelven a cifrar al guardar; la contraseña no se almacena en la bóveda ni en las preferencias de MiniNotas y se descarta al cerrar la pestaña.
+
+El formato compatible usa AES-256-GCM y una clave derivada con PBKDF2-HMAC-SHA-512 (210.000 iteraciones), con salt e IV aleatorios por archivo. Para cifrar una nota normal, usa **Cifrar y reemplazar…** desde su menú contextual: sustituye el `.md` original por un `.mdenc` tras solicitar la contraseña dos veces.
+
+El cifrado protege los archivos, pero una contraseña olvidada no puede recuperarse. Conserva copias de seguridad y prueba primero el flujo con una nota no sensible, especialmente antes de convertir material importante.
 
 ## Créditos
 

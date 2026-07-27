@@ -2,6 +2,14 @@ import XCTest
 @testable import MiniNotasNative
 
 final class MiniNotasNativeTests: XCTestCase {
+    func testMeldEncryptionRoundTripAndEnvelope() throws {
+        let encrypted = try MeldEncryption.encrypt("contenido secreto", password: "contraseña segura")
+        let object = try JSONSerialization.jsonObject(with: encrypted) as? [String: Any]
+        XCTAssertEqual(object?["version"] as? String, "2.0")
+        XCTAssertNotNil(object?["encodedData"] as? String)
+        XCTAssertEqual(try MeldEncryption.decrypt(encrypted, password: "contraseña segura"), "contenido secreto")
+        XCTAssertThrowsError(try MeldEncryption.decrypt(encrypted, password: "otra contraseña"))
+    }
     func testMarkdownDividerSyntax() {
         XCTAssertTrue(MarkdownSyntax.isDivider("---"))
         XCTAssertTrue(MarkdownSyntax.isDivider("  ***  "))

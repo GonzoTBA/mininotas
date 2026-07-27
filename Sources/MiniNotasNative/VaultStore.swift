@@ -26,6 +26,7 @@ final class VaultStore: ObservableObject {
     private var pendingSaves: [String: Task<Void, Never>] = [:]
     private var pendingVaultRefresh: Task<Void, Never>?
     private var provisionalNoteIDs: Set<String> = []
+    private var encryptionPasswords: [String: String] = [:]
     private var vaultWatcher: DispatchSourceFileSystemObject?
 
     var vaultName: String { vaultURL?.lastPathComponent ?? "MiniNotas" }
@@ -106,12 +107,40 @@ final class VaultStore: ObservableObject {
     }
 
     func open(_ note: VaultNote) {
+        if note.isEncrypted {
+            MeldPasswordPrompt.unlock(noteTitle: note.title) { [weak self] password in
+                guard let self, let password else { return }
+                self.openEncrypted(note, password: password)
+            }
+            return
+        }
+        openPlain(note)
+    }
+
+    private func openPlain(_ note: VaultNote) {
         if !openNotes.contains(where: { $0.id == note.id }) {
             do {
                 let content = try String(contentsOfFile: note.path, encoding: .utf8)
                 openNotes.append(OpenNote(note: note, content: content, savedContent: content))
             } catch {
                 message = L10n.text("note_open_failed")
+                return
+            }
+        }
+        activeNoteID = note.id
+        mode = .normal
+        persistTabs()
+    }
+
+    private func openEncrypted(_ note: VaultNote, password: String) {
+        if !openNotes.contains(where: { $0.id == note.id }) {
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: note.path))
+                let content = try MeldEncryption.decrypt(data, password: password)
+                openNotes.append(OpenNote(note: note, content: content, savedContent: content))
+                encryptionPasswords[note.id] = password
+            } catch {
+                message = error.localizedDescription
                 return
             }
         }
@@ -129,6 +158,7 @@ final class VaultStore: ObservableObject {
     func close(_ noteID: String) {
         guard let index = openNotes.firstIndex(where: { $0.id == noteID }) else { return }
         pendingSaves[noteID]?.cancel()
+        encryptionPasswords[noteID] = nil
         if provisionalNoteIDs.contains(noteID),
            openNotes[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             try? FileManager.default.removeItem(atPath: openNotes[index].note.path)
@@ -170,6 +200,7 @@ final class VaultStore: ObservableObject {
 
         pendingSaves[note.id]?.cancel()
         pendingSaves[note.id] = nil
+        encryptionPasswords[note.id] = nil
         if let index = openNotes.firstIndex(where: { $0.id == note.id }) {
             openNotes.remove(at: index)
             if activeNoteID == note.id {
@@ -195,7 +226,7 @@ final class VaultStore: ObservableObject {
     func saveActive() {
         guard let index = openNotes.firstIndex(where: { $0.id == activeNoteID }) else { return }
         do {
-            try openNotes[index].content.write(toFile: openNotes[index].note.path, atomically: true, encoding: .utf8)
+            try write(openNotes[index].content, for: openNotes[index].note)
             openNotes[index].savedContent = openNotes[index].content
             message = L10n.text("saved")
         } catch {
@@ -220,7 +251,7 @@ final class VaultStore: ObservableObject {
     private func save(noteID: String) {
         guard let index = openNotes.firstIndex(where: { $0.id == noteID }), openNotes[index].isDirty else { return }
         do {
-            try openNotes[index].content.write(toFile: openNotes[index].note.path, atomically: true, encoding: .utf8)
+            try write(openNotes[index].content, for: openNotes[index].note)
             openNotes[index].savedContent = openNotes[index].content
             message = L10n.text("saved")
         } catch {
@@ -259,6 +290,52 @@ final class VaultStore: ObservableObject {
             scanNotes()
         }
         if let note = notes.first(where: { $0.path == url.path }) { open(note) }
+    }
+
+    func encrypt(_ note: VaultNote) {
+        guard !note.isEncrypted else { return }
+        MeldPasswordPrompt.encrypt(noteTitle: note.title) { [weak self] password in
+            guard let self, let password else { return }
+            self.encrypt(note, password: password)
+        }
+    }
+
+    private func encrypt(_ note: VaultNote, password: String) {
+        let content: String
+        if let open = openNotes.first(where: { $0.id == note.id }) {
+            content = open.content
+        } else if let fileContent = try? String(contentsOfFile: note.path, encoding: .utf8) {
+            content = fileContent
+        } else {
+            message = L10n.text("note_open_failed")
+            return
+        }
+        let oldURL = URL(fileURLWithPath: note.path)
+        let encryptedURL = oldURL.deletingPathExtension().appendingPathExtension("mdenc")
+        guard !FileManager.default.fileExists(atPath: encryptedURL.path) else {
+            message = "Ya existe una nota cifrada con ese nombre."
+            return
+        }
+        do {
+            let data = try MeldEncryption.encrypt(content, password: password)
+            try data.write(to: encryptedURL, options: .atomic)
+            try FileManager.default.removeItem(at: oldURL)
+        } catch {
+            message = error.localizedDescription
+            return
+        }
+        let encrypted = VaultNote(path: encryptedURL.path, relativePath: note.relativePath.replacingOccurrences(of: ".md", with: ".mdenc"))
+        if let index = notes.firstIndex(where: { $0.id == note.id }) { notes[index] = encrypted }
+        if let index = openNotes.firstIndex(where: { $0.id == note.id }) {
+            openNotes[index].note = encrypted
+            openNotes[index].savedContent = content
+            encryptionPasswords[note.id] = nil
+            encryptionPasswords[encrypted.id] = password
+        }
+        if activeNoteID == note.id { activeNoteID = encrypted.id }
+        notes.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        refreshSearchResults()
+        persistTabs()
     }
 
     func refreshVaultContents() {
@@ -318,9 +395,10 @@ final class VaultStore: ObservableObject {
         }
 
         let oldURL = URL(fileURLWithPath: oldNote.path)
-        var newURL = oldURL.deletingLastPathComponent().appendingPathComponent("\(title).md")
+        var newURL = oldURL.deletingLastPathComponent().appendingPathComponent("\(title).\(oldURL.pathExtension)")
         if newURL.standardizedFileURL.path != oldURL.standardizedFileURL.path {
             newURL = NoteNaming.availableURL(in: oldURL.deletingLastPathComponent(), baseName: title)
+                .deletingPathExtension().appendingPathExtension(oldURL.pathExtension)
             do {
                 try FileManager.default.moveItem(at: oldURL, to: newURL)
             } catch {
@@ -339,6 +417,7 @@ final class VaultStore: ObservableObject {
         if let noteIndex = notes.firstIndex(where: { $0.id == noteID }) { notes[noteIndex] = renamed }
         if let openIndex = openNotes.firstIndex(where: { $0.id == noteID }) { openNotes[openIndex].note = renamed }
         if activeNoteID == noteID { activeNoteID = renamed.id }
+        if let password = encryptionPasswords.removeValue(forKey: noteID) { encryptionPasswords[renamed.id] = password }
         if provisionalNoteIDs.remove(noteID) != nil { provisionalNoteIDs.insert(renamed.id) }
         notes.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         refreshSearchResults()
@@ -360,7 +439,7 @@ final class VaultStore: ObservableObject {
 
         var found: [VaultNote] = []
         for case let url as URL in enumerator {
-            guard url.pathExtension.lowercased() == "md" else { continue }
+            guard ["md", "mdenc"].contains(url.pathExtension.lowercased()) else { continue }
             let relative = String(url.path.dropFirst(vaultURL.path.count + 1))
             found.append(VaultNote(path: url.path, relativePath: relative))
         }
@@ -412,6 +491,7 @@ final class VaultStore: ObservableObject {
         let paths = defaults.stringArray(forKey: tabsKey) ?? []
         openNotes = paths.compactMap { path in
             guard let note = notes.first(where: { $0.path == path }),
+                  !note.isEncrypted,
                   let content = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
             return OpenNote(note: note, content: content, savedContent: content)
         }
@@ -426,5 +506,14 @@ final class VaultStore: ObservableObject {
         defaults.set(activeNoteID, forKey: activeKey)
         defaults.set(Array(provisionalNoteIDs), forKey: provisionalKey)
         defaults.synchronize()
+    }
+
+    private func write(_ content: String, for note: VaultNote) throws {
+        if note.isEncrypted {
+            guard let password = encryptionPasswords[note.id] else { throw MeldEncryption.EncryptionError.invalidPasswordOrCorruptFile }
+            try MeldEncryption.encrypt(content, password: password).write(to: URL(fileURLWithPath: note.path), options: .atomic)
+        } else {
+            try content.write(toFile: note.path, atomically: true, encoding: .utf8)
+        }
     }
 }

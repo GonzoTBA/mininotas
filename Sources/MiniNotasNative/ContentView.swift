@@ -145,6 +145,13 @@ struct ContentView: View {
                     .tag(note.id)
                     .simultaneousGesture(TapGesture().onEnded { openSearchResult(note) })
                     .contextMenu {
+                        if !note.isEncrypted {
+                            Button {
+                                store.encrypt(note)
+                            } label: {
+                                Label(L10n.text("encrypt_replace"), systemImage: "lock.fill")
+                            }
+                        }
                         Button {
                             requestRename(of: note)
                         } label: {
@@ -246,6 +253,13 @@ struct ContentView: View {
                         }
                     }
                     .contextMenu {
+                        if !tab.note.isEncrypted {
+                            Button {
+                                store.encrypt(tab.note)
+                            } label: {
+                                Label(L10n.text("encrypt_replace"), systemImage: "lock.fill")
+                            }
+                        }
                         Button {
                             requestRename(of: tab.note)
                         } label: {

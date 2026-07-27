@@ -42,3 +42,4 @@
 "search_body_tooltip" = "Search note bodies";
 "rename_note" = "Rename…";
 "note_title" = "Note name";
+"encrypt_replace" = "Encrypt and replace…";

@@ -6,6 +6,10 @@ struct VaultNote: Identifiable, Hashable, Codable {
 
     var id: String { path }
 
+    var isEncrypted: Bool {
+        URL(fileURLWithPath: path).pathExtension.lowercased() == "mdenc"
+    }
+
     var title: String {
         let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
         return GermanDate.displayTitle(for: name)
