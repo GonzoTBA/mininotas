@@ -43,3 +43,5 @@
 "rename_note" = "Umbenennen…";
 "note_title" = "Notizname";
 "encrypt_replace" = "Verschlüsseln und ersetzen…";
+"print_note" = "Notiz drucken…";
+"export_pdf" = "Als PDF exportieren…";

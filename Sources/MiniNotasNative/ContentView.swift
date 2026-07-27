@@ -145,6 +145,17 @@ struct ContentView: View {
                     .tag(note.id)
                     .simultaneousGesture(TapGesture().onEnded { openSearchResult(note) })
                     .contextMenu {
+                        Button {
+                            print(note)
+                        } label: {
+                            Label(L10n.text("print_note"), systemImage: "printer")
+                        }
+                        Button {
+                            exportPDF(note)
+                        } label: {
+                            Label(L10n.text("export_pdf"), systemImage: "doc.richtext")
+                        }
+                        Divider()
                         if !note.isEncrypted {
                             Button {
                                 store.encrypt(note)
@@ -253,6 +264,17 @@ struct ContentView: View {
                         }
                     }
                     .contextMenu {
+                        Button {
+                            print(tab.note)
+                        } label: {
+                            Label(L10n.text("print_note"), systemImage: "printer")
+                        }
+                        Button {
+                            exportPDF(tab.note)
+                        } label: {
+                            Label(L10n.text("export_pdf"), systemImage: "doc.richtext")
+                        }
+                        Divider()
                         if !tab.note.isEncrypted {
                             Button {
                                 store.encrypt(tab.note)
@@ -355,6 +377,28 @@ struct ContentView: View {
             guard let title else { return }
             _ = store.rename(noteID: note.id, to: title)
         }
+    }
+
+    private func print(_ note: VaultNote) {
+        guard let openNote = store.openNotes.first(where: { $0.id == note.id }) else {
+            store.open(note)
+            DispatchQueue.main.async {
+                if let activeNote = store.activeNote { NotePrintService.print(note: activeNote) }
+            }
+            return
+        }
+        NotePrintService.print(note: openNote)
+    }
+
+    private func exportPDF(_ note: VaultNote) {
+        guard let openNote = store.openNotes.first(where: { $0.id == note.id }) else {
+            store.open(note)
+            DispatchQueue.main.async {
+                if let activeNote = store.activeNote { NotePrintService.exportPDF(note: activeNote) }
+            }
+            return
+        }
+        NotePrintService.exportPDF(note: openNote)
     }
 
     private func handleSearchTab() {

@@ -399,4 +399,8 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual((text as NSString).substring(with: target!), "- Tercero\n\n")
     }
 
+    func testPDFExportUsesASafeFilename() {
+        XCTAssertEqual(NotePrintService.defaultPDFName(for: "Lista: verano/2026"), "Lista- verano-2026.pdf")
+    }
+
 }

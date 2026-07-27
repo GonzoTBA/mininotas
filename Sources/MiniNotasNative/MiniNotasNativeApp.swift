@@ -40,6 +40,18 @@ struct MiniNotasNativeApp: App {
                 Button(L10n.text("save_note")) { store.saveActive() }
                     .keyboardShortcut("s", modifiers: .command)
                     .disabled(store.activeNote == nil)
+                Button(L10n.text("print_note")) {
+                    guard let note = store.activeNote else { return }
+                    NotePrintService.print(note: note)
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(store.activeNote == nil)
+                Button(L10n.text("export_pdf")) {
+                    guard let note = store.activeNote else { return }
+                    NotePrintService.exportPDF(note: note)
+                }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(store.activeNote == nil)
             }
         }
 
