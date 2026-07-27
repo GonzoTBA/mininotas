@@ -126,6 +126,12 @@ enum CopyEditing {
 }
 
 enum MarkdownListEditing {
+    static func checklistPrefix(in line: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"^(\s*[-*+]\s+\[[ xX]\]\s*)"#),
+              let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { return nil }
+        return (line as NSString).substring(with: match.range(at: 1))
+    }
+
     static func bulletPrefix(in line: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: #"^(\s*[-*+] )"#),
               let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { return nil }
@@ -153,6 +159,10 @@ enum MarkdownListEditing {
     }
 
     static func continuationPrefix(in line: String) -> String? {
+        if let prefix = checklistPrefix(in: line) {
+            let indentation = String(prefix.prefix(while: { $0 == " " || $0 == "\t" }))
+            return indentation + "- [ ] "
+        }
         if let prefix = bulletPrefix(in: line) { return prefix }
         guard let ordered = orderedComponents(in: line) else { return nil }
         var numbers = ordered.numbers
@@ -161,7 +171,7 @@ enum MarkdownListEditing {
     }
 
     static func listPrefix(in line: String) -> String? {
-        bulletPrefix(in: line) ?? orderedPrefix(in: line)
+        checklistPrefix(in: line) ?? bulletPrefix(in: line) ?? orderedPrefix(in: line)
     }
 
     static func isEmptyBullet(_ line: String) -> Bool {
@@ -170,8 +180,24 @@ enum MarkdownListEditing {
     }
 
     static func isEmptyListItem(_ line: String) -> Bool {
+        if let prefix = checklistPrefix(in: line) {
+            return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces).isEmpty
+        }
         guard let prefix = listPrefix(in: line) else { return false }
         return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    static func checklistLine(from line: String) -> String {
+        if checklistPrefix(in: line) != nil { return line }
+
+        let indentation = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+        if let prefix = bulletPrefix(in: line) {
+            return indentation + "- [ ] " + line.dropFirst(prefix.count)
+        }
+        if let prefix = orderedPrefix(in: line) {
+            return indentation + "- [ ] " + line.dropFirst(prefix.count)
+        }
+        return indentation + "- [ ] " + line.dropFirst(indentation.count)
     }
 
     static func nestedOrderedPrefix(in line: String) -> String? {
@@ -184,6 +210,73 @@ enum MarkdownListEditing {
         let indentation = String(ordered.indentation.dropFirst(min(2, ordered.indentation.count)))
         let numbers = ordered.numbers.count > 1 ? Array(ordered.numbers.dropLast()) : ordered.numbers
         return orderedPrefix(indentation: indentation, numbers: numbers)
+    }
+
+    static func itemRange(in text: String, cursor: Int) -> NSRange? {
+        let source = text as NSString
+        guard source.length > 0 else { return nil }
+        let safeCursor = min(max(0, cursor), source.length - 1)
+        let firstLine = source.lineRange(for: NSRange(location: safeCursor, length: 0))
+        let firstText = source.substring(with: firstLine).trimmingCharacters(in: .newlines)
+        guard let firstPrefix = listPrefix(in: firstText) else { return nil }
+        let indentation = String(firstPrefix.prefix(while: { $0 == " " || $0 == "\t" }))
+        var end = NSMaxRange(firstLine)
+
+        while end < source.length {
+            let nextLine = source.lineRange(for: NSRange(location: end, length: 0))
+            let nextText = source.substring(with: nextLine).trimmingCharacters(in: .newlines)
+            if let nextPrefix = listPrefix(in: nextText) {
+                let nextIndentation = String(nextPrefix.prefix(while: { $0 == " " || $0 == "\t" }))
+                if nextIndentation.count <= indentation.count { break }
+            } else if !nextText.trimmingCharacters(in: .whitespaces).isEmpty {
+                let nextIndentation = String(nextText.prefix(while: { $0 == " " || $0 == "\t" }))
+                if nextIndentation.count <= indentation.count { break }
+            }
+            end = NSMaxRange(nextLine)
+        }
+        return NSRange(location: firstLine.location, length: end - firstLine.location)
+    }
+
+    static func canReorderItem(in text: String, sourceRange: NSRange, before targetRange: NSRange) -> Bool {
+        guard NSIntersectionRange(sourceRange, targetRange).length == 0 else { return false }
+        let source = text as NSString
+        let sourceLine = source.substring(with: source.lineRange(for: NSRange(location: sourceRange.location, length: 0))).trimmingCharacters(in: .newlines)
+        let targetLine = source.substring(with: source.lineRange(for: NSRange(location: targetRange.location, length: 0))).trimmingCharacters(in: .newlines)
+        guard let sourcePrefix = listPrefix(in: sourceLine), let targetPrefix = listPrefix(in: targetLine) else { return false }
+        let sourceIndentation = String(sourcePrefix.prefix(while: { $0 == " " || $0 == "\t" }))
+        let targetIndentation = String(targetPrefix.prefix(while: { $0 == " " || $0 == "\t" }))
+        return sourceIndentation == targetIndentation
+    }
+
+    static func previousSiblingItemRange(in text: String, sourceRange: NSRange, before cursor: Int) -> NSRange? {
+        let source = text as NSString
+        guard source.length > 0 else { return nil }
+        var candidate: NSRange?
+        var location = 0
+        while location < source.length {
+            let lineRange = source.lineRange(for: NSRange(location: location, length: 0))
+            if lineRange.location < cursor,
+               let itemRange = itemRange(in: text, cursor: lineRange.location),
+               canReorderItem(in: text, sourceRange: sourceRange, before: itemRange) {
+                candidate = itemRange
+            }
+            location = NSMaxRange(lineRange)
+        }
+        return candidate
+    }
+
+    static func reorderedText(in text: String, sourceRange: NSRange, targetRange: NSRange, placeAfterTarget: Bool) -> String? {
+        guard canReorderItem(in: text, sourceRange: sourceRange, before: targetRange) else { return nil }
+        let source = text as NSString
+        let movedItem = source.substring(with: sourceRange)
+        var result = text
+        result = (result as NSString).replacingCharacters(in: sourceRange, with: "")
+
+        var adjustedTargetLocation = targetRange.location
+        if sourceRange.location < targetRange.location { adjustedTargetLocation -= sourceRange.length }
+        let insertionLocation = placeAfterTarget ? adjustedTargetLocation + targetRange.length : adjustedTargetLocation
+        result = (result as NSString).replacingCharacters(in: NSRange(location: insertionLocation, length: 0), with: movedItem)
+        return result
     }
 }
 

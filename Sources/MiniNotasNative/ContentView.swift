@@ -438,6 +438,9 @@ struct ContentView: View {
                 store.enterInsertMode()
                 editor.paste(nil)
                 return true
+            case "l":
+                editor.insertChecklist()
+                return true
             default:
                 break
             }

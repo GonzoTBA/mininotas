@@ -6,6 +6,7 @@ final class MiniNotasNativeTests: XCTestCase {
         let encrypted = try MeldEncryption.encrypt("contenido secreto", password: "contraseña segura")
         let object = try JSONSerialization.jsonObject(with: encrypted) as? [String: Any]
         XCTAssertEqual(object?["version"] as? String, "2.0")
+        XCTAssertEqual(object?["hint"] as? String, "")
         XCTAssertNotNil(object?["encodedData"] as? String)
         XCTAssertEqual(try MeldEncryption.decrypt(encrypted, password: "contraseña segura"), "contenido secreto")
         XCTAssertThrowsError(try MeldEncryption.decrypt(encrypted, password: "otra contraseña"))
@@ -356,4 +357,46 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertTrue(MarkdownListEditing.isEmptyBullet("  - "))
         XCTAssertFalse(MarkdownListEditing.isEmptyBullet("  - Texto"))
     }
+
+    func testChecklistCreationPreservesContentAndIndentation() {
+        XCTAssertEqual(MarkdownListEditing.checklistLine(from: "Comprar pan"), "- [ ] Comprar pan")
+        XCTAssertEqual(MarkdownListEditing.checklistLine(from: "  - Comprar pan"), "  - [ ] Comprar pan")
+        XCTAssertEqual(MarkdownListEditing.checklistLine(from: "  1. Comprar pan"), "  - [ ] Comprar pan")
+    }
+
+    func testChecklistContinuationCreatesAnotherUncheckedItem() {
+        XCTAssertEqual(MarkdownListEditing.checklistPrefix(in: "  - [x] Hecho"), "  - [x] ")
+        XCTAssertEqual(MarkdownListEditing.continuationPrefix(in: "  - [x] Hecho"), "  - [ ] ")
+        XCTAssertTrue(MarkdownListEditing.isEmptyListItem("  - [ ] "))
+    }
+
+    func testListItemDragReordersAnItemTogetherWithItsChildren() {
+        let text = "- Primero\n- Segundo\n  - Hijo\n- Tercero\n"
+        let first = MarkdownListEditing.itemRange(in: text, cursor: 0)!
+        let second = MarkdownListEditing.itemRange(in: text, cursor: 10)!
+
+        XCTAssertEqual(
+            MarkdownListEditing.reorderedText(in: text, sourceRange: first, targetRange: second, placeAfterTarget: true),
+            "- Segundo\n  - Hijo\n- Primero\n- Tercero\n"
+        )
+    }
+
+    func testListItemDragOnlyAllowsSiblingItems() {
+        let text = "- Primero\n  - Hijo\n- Segundo\n"
+        let parent = MarkdownListEditing.itemRange(in: text, cursor: 0)!
+        let child = MarkdownListEditing.itemRange(in: text, cursor: 12)!
+        XCTAssertFalse(MarkdownListEditing.canReorderItem(in: text, sourceRange: parent, before: child))
+    }
+
+    func testListItemDragFindsLastSiblingBelowTheList() {
+        let text = "- Primero\n- Segundo\n- Tercero\n\nPárrafo posterior"
+        let first = MarkdownListEditing.itemRange(in: text, cursor: 0)!
+        let target = MarkdownListEditing.previousSiblingItemRange(
+            in: text,
+            sourceRange: first,
+            before: (text as NSString).length
+        )
+        XCTAssertEqual((text as NSString).substring(with: target!), "- Tercero\n\n")
+    }
+
 }

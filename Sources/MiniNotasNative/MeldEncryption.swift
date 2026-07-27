@@ -26,6 +26,7 @@ enum MeldEncryption {
 
     private struct Envelope: Codable {
         let version: String
+        let hint: String?
         let encodedData: String
     }
 
@@ -71,7 +72,7 @@ enum MeldEncryption {
             throw EncryptionError.encryptionFailed
         }
         let payload = vector + salt + sealedBox.ciphertext + sealedBox.tag
-        let envelope = Envelope(version: version, encodedData: payload.base64EncodedString())
+        let envelope = Envelope(version: version, hint: "", encodedData: payload.base64EncodedString())
         return try JSONEncoder().encode(envelope)
     }
 

@@ -27,6 +27,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.autoresizingMask = [.width]
         textView.delegate = context.coordinator
+        textView.registerForDraggedTypes([.miniNotasListItem])
         textView.string = text
         scrollView.documentView = textView
         scrollView.editor = textView
@@ -66,6 +67,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
     final class ModalTextView: NSTextView {
         var editorMode: EditorMode = .normal { didSet { needsDisplay = true } }
+        private var dragSourceRange: NSRange?
+        private var hasStartedDragging = false
+        private var dropTargetRange: NSRange? { didSet { needsDisplay = true } }
+        private var dropAfterTarget = false { didSet { needsDisplay = true } }
 
         override func insertNewline(_ sender: Any?) {
             guard editorMode == .insert else { super.insertNewline(sender); return }
@@ -84,6 +89,225 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 super.insertNewline(sender)
                 insertText(MarkdownListEditing.continuationPrefix(in: line) ?? prefix, replacementRange: selectedRange())
             }
+        }
+
+        func insertChecklist() {
+            let source = string as NSString
+            let selection = selectedRange()
+            let safeLocation = min(selection.location, source.length)
+            let lineRange = source.lineRange(for: NSRange(location: safeLocation, length: 0))
+            var contentRange = lineRange
+            if contentRange.length > 0,
+               source.substring(with: NSRange(location: NSMaxRange(contentRange) - 1, length: 1)) == "\n" {
+                contentRange.length -= 1
+            }
+            let line = source.substring(with: contentRange)
+            let replacement = MarkdownListEditing.checklistLine(from: line)
+            guard replacement != line else { return }
+
+            let originalPrefixLength = MarkdownListEditing.listPrefix(in: line)?.count
+                ?? String(line.prefix(while: { $0 == " " || $0 == "\t" })).count
+            let newPrefixLength = MarkdownListEditing.checklistPrefix(in: replacement)?.count ?? 0
+            let relativeSelection = max(0, selection.location - contentRange.location)
+            insertText(replacement, replacementRange: contentRange)
+
+            let newLocation: Int
+            if relativeSelection <= originalPrefixLength {
+                newLocation = contentRange.location + newPrefixLength
+            } else {
+                newLocation = contentRange.location + relativeSelection + newPrefixLength - originalPrefixLength
+            }
+            setSelectedRange(NSRange(location: min(newLocation, (string as NSString).length), length: 0))
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let location = characterLocation(for: event),
+                  let sourceRange = MarkdownListEditing.itemRange(in: string, cursor: location),
+                  isOverListMarker(location, in: sourceRange) else {
+                super.mouseDown(with: event)
+                return
+            }
+            dragSourceRange = sourceRange
+            hasStartedDragging = false
+            window?.trackEvents(
+                matching: [.leftMouseDragged, .leftMouseUp],
+                timeout: .greatestFiniteMagnitude,
+                mode: .eventTracking
+            ) { [weak self] trackedEvent, stop in
+                guard let self, let trackedEvent else {
+                    stop.pointee = true
+                    return
+                }
+                switch trackedEvent.type {
+                case .leftMouseDragged:
+                    self.beginListItemDrag(with: trackedEvent)
+                    stop.pointee = true
+                case .leftMouseUp:
+                    if let dragSourceRange = self.dragSourceRange {
+                        self.setSelectedRange(NSRange(location: dragSourceRange.location, length: 0))
+                    }
+                    self.dragSourceRange = nil
+                    stop.pointee = true
+                default:
+                    break
+                }
+            }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard dragSourceRange != nil else {
+                super.mouseDragged(with: event)
+                return
+            }
+            beginListItemDrag(with: event)
+        }
+
+        private func beginListItemDrag(with event: NSEvent) {
+            guard let dragSourceRange, !hasStartedDragging else { return }
+            hasStartedDragging = true
+
+            let pasteboardItem = NSPasteboardItem()
+            pasteboardItem.setString("\(dragSourceRange.location):\(dragSourceRange.length)", forType: .miniNotasListItem)
+            let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+            let image = dragPreviewImage(for: dragSourceRange)
+            let origin = convert(event.locationInWindow, from: nil)
+            draggingItem.setDraggingFrame(NSRect(origin: origin, size: image.size), contents: image)
+            let session = beginDraggingSession(with: [draggingItem], event: event, source: self)
+            session.draggingFormation = .none
+            self.dragSourceRange = nil
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let dragSourceRange, !hasStartedDragging else {
+                super.mouseUp(with: event)
+                return
+            }
+            setSelectedRange(NSRange(location: dragSourceRange.location, length: 0))
+            self.dragSourceRange = nil
+        }
+
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            guard sender.draggingPasteboard.string(forType: .miniNotasListItem) != nil else { return [] }
+            return .move
+        }
+
+        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+            guard let destination = dropDestination(for: sender) else {
+                clearDropFeedback()
+                return []
+            }
+            dropTargetRange = destination.range
+            dropAfterTarget = destination.placeAfter
+            return .move
+        }
+
+        override func draggingExited(_ sender: NSDraggingInfo?) {
+            clearDropFeedback()
+        }
+
+        override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            sender.draggingPasteboard.string(forType: .miniNotasListItem) != nil
+        }
+
+        override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            .move
+        }
+
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            defer { clearDropFeedback() }
+            guard let rawRange = sender.draggingPasteboard.string(forType: .miniNotasListItem),
+                  let sourceRange = Self.range(from: rawRange),
+                  let destination = dropDestination(for: sender) else { return false }
+
+            guard let reordered = MarkdownListEditing.reorderedText(
+                in: string,
+                sourceRange: sourceRange,
+                targetRange: destination.range,
+                placeAfterTarget: destination.placeAfter
+            ) else { return false }
+            let selectionLocation = destination.placeAfter
+                ? min((reordered as NSString).length, destination.range.location + destination.range.length)
+                : destination.range.location
+            insertText(reordered, replacementRange: NSRange(location: 0, length: (string as NSString).length))
+            setSelectedRange(NSRange(location: selectionLocation, length: 0))
+            return true
+        }
+
+        private func dropDestination(for sender: NSDraggingInfo) -> (range: NSRange, placeAfter: Bool)? {
+            guard let rawRange = sender.draggingPasteboard.string(forType: .miniNotasListItem),
+                  let sourceRange = Self.range(from: rawRange),
+                  let location = characterLocation(forWindowLocation: sender.draggingLocation) else { return nil }
+            if let targetRange = MarkdownListEditing.itemRange(in: string, cursor: location),
+               MarkdownListEditing.canReorderItem(in: string, sourceRange: sourceRange, before: targetRange) {
+                return (targetRange, isBelowMidpoint(of: targetRange, location: sender.draggingLocation))
+            }
+            if let previousSibling = MarkdownListEditing.previousSiblingItemRange(in: string, sourceRange: sourceRange, before: location) {
+                return (previousSibling, true)
+            }
+            return nil
+        }
+
+        override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            clearDropFeedback()
+        }
+
+        private func clearDropFeedback() {
+            dropTargetRange = nil
+            dropAfterTarget = false
+        }
+
+        private func dragPreviewImage(for range: NSRange) -> NSImage {
+            let source = string as NSString
+            let firstLineRange = source.lineRange(for: NSRange(location: range.location, length: 0))
+            let line = source.substring(with: firstLineRange).trimmingCharacters(in: .newlines)
+            let preview = String(line.prefix(72))
+            let textAttributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: font?.pointSize ?? 17),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+            let textSize = (preview as NSString).size(withAttributes: textAttributes)
+            let image = NSImage(size: NSSize(width: min(420, textSize.width + 26), height: max(28, textSize.height + 12)))
+            image.lockFocus()
+            NSColor.windowBackgroundColor.withAlphaComponent(0.82).setFill()
+            NSBezierPath(roundedRect: NSRect(origin: .zero, size: image.size), xRadius: 6, yRadius: 6).fill()
+            (preview as NSString).draw(at: NSPoint(x: 13, y: 6), withAttributes: textAttributes)
+            image.unlockFocus()
+            return image
+        }
+
+        private func characterLocation(for event: NSEvent) -> Int? {
+            characterLocation(at: convert(event.locationInWindow, from: nil))
+        }
+
+        private func characterLocation(forWindowLocation windowLocation: NSPoint) -> Int? {
+            characterLocation(at: convert(windowLocation, from: nil))
+        }
+
+        private func characterLocation(at point: NSPoint) -> Int? {
+            guard let layoutManager, let textContainer else { return nil }
+            let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            return layoutManager.characterIndex(for: containerPoint, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        }
+
+        private func isOverListMarker(_ location: Int, in range: NSRange) -> Bool {
+            let source = string as NSString
+            let lineRange = source.lineRange(for: NSRange(location: range.location, length: 0))
+            let line = source.substring(with: lineRange).trimmingCharacters(in: .newlines)
+            guard let prefix = MarkdownListEditing.listPrefix(in: line) else { return false }
+            return location - lineRange.location < (prefix as NSString).length
+        }
+
+        private func isBelowMidpoint(of range: NSRange, location: NSPoint) -> Bool {
+            guard let layoutManager, let textContainer else { return false }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: NSRange(location: range.location, length: 1), actualCharacterRange: nil)
+            let rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            return location.y - textContainerOrigin.y < rect.midY
+        }
+
+        private static func range(from rawValue: String) -> NSRange? {
+            let parts = rawValue.split(separator: ":").compactMap { Int($0) }
+            guard parts.count == 2 else { return nil }
+            return NSRange(location: parts[0], length: parts[1])
         }
 
         override func copy(_ sender: Any?) {
@@ -155,6 +379,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
             drawMarkdownDividers()
+            drawChecklistBoxes()
+            drawListDropIndicator()
             guard editorMode == .normal, window?.firstResponder === self,
                   let layoutManager, let textContainer else { return }
             let location = min(selectedRange().location, (string as NSString).length)
@@ -204,6 +430,57 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 NSColor.separatorColor.setFill()
                 rect.fill()
             }
+        }
+
+        private func drawChecklistBoxes() {
+            guard let layoutManager, let textContainer else { return }
+            let source = string as NSString
+            let activeLine = source.lineRange(for: NSRange(location: min(selectedRange().location, source.length), length: 0))
+            var location = 0
+            while location < source.length {
+                let lineRange = source.lineRange(for: NSRange(location: location, length: 0))
+                let line = source.substring(with: lineRange).trimmingCharacters(in: .newlines)
+                defer { location = NSMaxRange(lineRange) }
+                guard NSIntersectionRange(lineRange, activeLine).length == 0,
+                      let regex = try? NSRegularExpression(pattern: #"^(\s*[-*+]\s+\[([ xX])\])"#),
+                      let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { continue }
+
+                let boxRange = NSRange(location: lineRange.location + match.range.length - 3, length: 3)
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: boxRange, actualCharacterRange: nil)
+                var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                rect.origin.x += textContainerOrigin.x
+                rect.origin.y += textContainerOrigin.y
+                let size = min(max(11, (font?.pointSize ?? 17) * 0.82), 16)
+                let box = NSRect(x: rect.minX, y: rect.midY - size / 2 - 1.5, width: size, height: size)
+                let path = NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2)
+                NSColor.secondaryLabelColor.withAlphaComponent(0.72).setStroke()
+                path.lineWidth = 1.2
+                path.stroke()
+                if source.substring(with: NSRange(location: lineRange.location + match.range.length - 2, length: 1)).lowercased() == "x" {
+                    NSColor.controlAccentColor.setStroke()
+                    let check = NSBezierPath()
+                    check.move(to: NSPoint(x: box.minX + size * 0.2, y: box.midY))
+                    check.line(to: NSPoint(x: box.minX + size * 0.42, y: box.minY + size * 0.23))
+                    check.line(to: NSPoint(x: box.maxX - size * 0.16, y: box.maxY - size * 0.2))
+                    check.lineWidth = 1.8
+                    check.lineCapStyle = .round
+                    check.lineJoinStyle = .round
+                    check.stroke()
+                }
+            }
+        }
+
+        private func drawListDropIndicator() {
+            guard let dropTargetRange, let layoutManager, let textContainer else { return }
+            let lineRange = (string as NSString).lineRange(for: NSRange(location: dropTargetRange.location, length: 0))
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
+            var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            rect.origin.x += textContainerOrigin.x
+            rect.origin.y += textContainerOrigin.y
+            let y = dropAfterTarget ? rect.maxY : rect.minY
+            let indicator = NSRect(x: rect.minX, y: y - 1, width: max(48, textContainer.size.width - rect.minX), height: 2)
+            NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
+            NSBezierPath(roundedRect: indicator, xRadius: 1, yRadius: 1).fill()
         }
 
         private var emptyLineCursorWidth: CGFloat {
@@ -281,6 +558,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 if !active { conceal(NSRange(location: range.location, length: match.range.length), in: storage) }
             }
 
+            let checklist = firstMatch(#"^\s*[-*+]\s+\[[ xX]\]"#, in: line)
             if let bullet = firstMatch(#"^(\s*)[-*+]\s+"#, in: line) {
                 let whitespace = bullet.range(at: 1).length
                 let depth = CGFloat(whitespace / 2)
@@ -291,9 +569,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 listParagraph.headIndent = 30 + depth * 18
                 storage.addAttribute(.paragraphStyle, value: listParagraph, range: contentRange(range, lineLength: nsLine.length))
 
-                if !active, let glyphInfo = NSGlyphInfo(glyphName: "bullet", for: NSFont.systemFont(ofSize: parent.fontSize), baseString: "-") {
-                let marker = bullet.range.location + bullet.range(at: 1).length
-                storage.addAttribute(.glyphInfo, value: glyphInfo, range: NSRange(location: range.location + marker, length: 1))
+                if !active {
+                    let marker = bullet.range.location + bullet.range(at: 1).length
+                    if checklist != nil {
+                        conceal(NSRange(location: range.location + marker, length: bullet.range.length - bullet.range(at: 1).length), in: storage)
+                    } else if let glyphInfo = NSGlyphInfo(glyphName: "bullet", for: NSFont.systemFont(ofSize: parent.fontSize), baseString: "-") {
+                        storage.addAttribute(.glyphInfo, value: glyphInfo, range: NSRange(location: range.location + marker, length: 1))
+                    }
                 }
             } else if let ordered = firstMatch(#"^(\s*)((?:\d+\.)+)\s+"#, in: line) {
                 let whitespace = ordered.range(at: 1).length
@@ -305,6 +587,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 listParagraph.firstLineHeadIndent = 12 + depth * 18
                 listParagraph.headIndent = 30 + depth * 18 + CGFloat(max(0, markerWidth - 3)) * parent.fontSize * 0.5
                 storage.addAttribute(.paragraphStyle, value: listParagraph, range: contentRange(range, lineLength: nsLine.length))
+            }
+
+            if let checkbox = checklist, !active {
+                let checkboxRange = NSRange(location: range.location + checkbox.range.length - 3, length: 3)
+                storage.addAttribute(.foregroundColor, value: NSColor.clear, range: checkboxRange)
             }
 
             styleInline(#"\*\*(.+?)\*\*|__(.+?)__"#, in: line, lineRange: range, storage: storage, font: NSFont.boldSystemFont(ofSize: parent.fontSize), active: active)
@@ -389,4 +676,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             return true
         }
     }
+}
+
+private extension NSPasteboard.PasteboardType {
+    static let miniNotasListItem = NSPasteboard.PasteboardType("local.javier.mininotas.list-item")
 }
