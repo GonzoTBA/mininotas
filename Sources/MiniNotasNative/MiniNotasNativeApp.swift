@@ -35,6 +35,11 @@ struct MiniNotasNativeApp: App {
                 Button(L10n.text("new_note")) { store.createNote() }
                     .keyboardShortcut("t", modifiers: .command)
                     .disabled(store.vaultURL == nil)
+                Button(L10n.text("create_linked_note")) {
+                    NotificationCenter.default.post(name: .createLinkedNote, object: nil)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(store.activeNote == nil)
             }
             CommandGroup(after: .saveItem) {
                 Button(L10n.text("save_note")) { store.saveActive() }

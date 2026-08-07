@@ -38,6 +38,50 @@ enum MarkdownLinkSyntax {
     }
 }
 
+enum NoteSearchMatching {
+    static func matches(query: String, in value: String, locale: Locale = .current) -> Bool {
+        let normalizedQuery = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: locale)
+        let normalizedValue = value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: locale)
+        let terms = normalizedQuery.split(whereSeparator: { $0.isWhitespace })
+        return !terms.isEmpty && terms.allSatisfy { normalizedValue.contains($0) }
+    }
+}
+
+enum InternalLinkEditing {
+    static func link(to title: String) -> String {
+        "[[\(title)]]"
+    }
+
+    static func insertingLink(to title: String, in text: String, replacing range: NSRange) -> String? {
+        let source = text as NSString
+        guard range.location >= 0, NSMaxRange(range) <= source.length else { return nil }
+        return source.replacingCharacters(in: range, with: link(to: title))
+    }
+
+    static func destination(in markdown: String) -> String? {
+        guard markdown.hasPrefix("[["), markdown.hasSuffix("]]"), markdown.count > 4 else { return nil }
+        let body = String(markdown.dropFirst(2).dropLast(2))
+        return body.split(separator: "|", maxSplits: 1).first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func url(for title: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "mininotas"
+        components.host = "note"
+        components.queryItems = [URLQueryItem(name: "title", value: title)]
+        return components.url
+    }
+
+    static func destination(from link: Any) -> String? {
+        let url: URL?
+        if let value = link as? URL { url = value }
+        else if let value = link as? String { url = URL(string: value) }
+        else { url = nil }
+        guard let url, url.scheme == "mininotas", url.host == "note" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "title" })?.value
+    }
+}
+
 enum ClipboardEditing {
     static func selectedPlainText(in source: String, range: NSRange) -> String? {
         guard range.length > 0,
@@ -116,6 +160,28 @@ enum VimEditing {
             lineContentEnd -= 1
         }
         return min(safeCursor + 1, lineContentEnd)
+    }
+
+    static func changeWordRange(in text: String, cursor: Int, count: Int = 1) -> NSRange? {
+        let source = text as NSString
+        guard cursor >= 0, cursor < source.length else { return nil }
+
+        func isWordCharacter(at location: Int) -> Bool {
+            let scalar = source.substring(with: NSRange(location: location, length: 1)).unicodeScalars.first
+            return scalar.map { CharacterSet.alphanumerics.contains($0) || $0 == "_" } ?? false
+        }
+
+        var end = cursor
+        for wordIndex in 0..<max(1, count) {
+            if wordIndex > 0 {
+                while end < source.length, !isWordCharacter(at: end),
+                      source.substring(with: NSRange(location: end, length: 1)) != "\n" {
+                    end += 1
+                }
+            }
+            while end < source.length, isWordCharacter(at: end) { end += 1 }
+        }
+        return end > cursor ? NSRange(location: cursor, length: end - cursor) : nil
     }
 }
 

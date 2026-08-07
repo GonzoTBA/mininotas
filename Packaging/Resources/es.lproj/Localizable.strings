@@ -45,3 +45,5 @@
 "encrypt_replace" = "Cifrar y reemplazar…";
 "print_note" = "Imprimir nota…";
 "export_pdf" = "Exportar como PDF…";
+"create_linked_note" = "Crear nota enlazada…";
+"linked_note_title" = "Título de la nueva nota";

@@ -28,6 +28,7 @@ final class VaultStore: ObservableObject {
     private var provisionalNoteIDs: Set<String> = []
     private var encryptionPasswords: [String: String] = [:]
     private var vaultWatcher: DispatchSourceFileSystemObject?
+    private var mostRecentInternalWrite = Date.distantPast
 
     var vaultName: String { vaultURL?.lastPathComponent ?? "MiniNotas" }
 
@@ -41,17 +42,15 @@ final class VaultStore: ObservableObject {
             searchResults = []
             return
         }
-        let normalizedNeedle = needle.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
         searchResults = notes.compactMap { note in
-            let metadataMatches = note.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(normalizedNeedle)
-                || note.relativePath.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(normalizedNeedle)
+            let metadataMatches = NoteSearchMatching.matches(query: needle, in: "\(note.title) \(note.relativePath)")
             guard searchInContent else {
                 return metadataMatches ? NoteSearchResult(note: note, snippet: nil) : nil
             }
             let content = try? String(contentsOfFile: note.path, encoding: .utf8)
             let matchingLine = content?
                 .split(whereSeparator: \.isNewline)
-                .first { $0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).contains(normalizedNeedle) }
+                .first { NoteSearchMatching.matches(query: needle, in: String($0)) }
             guard metadataMatches || matchingLine != nil else { return nil }
             let snippet = matchingLine.map { String($0).trimmingCharacters(in: .whitespaces) }
             return NoteSearchResult(note: note, snippet: snippet)
@@ -155,6 +154,28 @@ final class VaultStore: ObservableObject {
         persistTabs()
     }
 
+    func moveTab(_ sourceID: String, before destinationID: String) {
+        guard sourceID != destinationID,
+              let sourceIndex = openNotes.firstIndex(where: { $0.id == sourceID }),
+              let destinationIndex = openNotes.firstIndex(where: { $0.id == destinationID }) else { return }
+
+        let tab = openNotes.remove(at: sourceIndex)
+        let insertionIndex = sourceIndex < destinationIndex ? destinationIndex - 1 : destinationIndex
+        openNotes.insert(tab, at: insertionIndex)
+        persistTabs()
+    }
+
+    func openInternalLink(_ target: String) {
+        let normalizedTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedTarget.isEmpty else { return }
+        let matchingNote = notes.first {
+            $0.title.localizedCaseInsensitiveCompare(normalizedTarget) == .orderedSame
+                || URL(fileURLWithPath: $0.relativePath).deletingPathExtension().path.localizedCaseInsensitiveCompare(normalizedTarget) == .orderedSame
+        }
+        guard let matchingNote else { return }
+        open(matchingNote)
+    }
+
     func close(_ noteID: String) {
         guard let index = openNotes.firstIndex(where: { $0.id == noteID }) else { return }
         pendingSaves[noteID]?.cancel()
@@ -237,12 +258,14 @@ final class VaultStore: ObservableObject {
     func scheduleSave(noteID: String) {
         if let note = openNotes.first(where: { $0.id == noteID }),
            !note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            provisionalNoteIDs.remove(noteID)
-            persistTabs()
+            // A new note only needs to be recorded in the restored session once.
+            if provisionalNoteIDs.remove(noteID) != nil {
+                persistTabs()
+            }
         }
         pendingSaves[noteID]?.cancel()
         pendingSaves[noteID] = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleep(for: .milliseconds(1_200))
             guard !Task.isCancelled else { return }
             self?.save(noteID: noteID)
         }
@@ -253,7 +276,7 @@ final class VaultStore: ObservableObject {
         do {
             try write(openNotes[index].content, for: openNotes[index].note)
             openNotes[index].savedContent = openNotes[index].content
-            message = L10n.text("saved")
+            // Autosave should not cause a visible SwiftUI update while the user is typing.
         } catch {
             message = L10n.text("save_failed")
         }
@@ -367,6 +390,41 @@ final class VaultStore: ObservableObject {
         persistTabs()
     }
 
+    @discardableResult
+    func createLinkedNote(title rawTitle: String, from sourceNoteID: String, replacing range: NSRange) -> VaultNote? {
+        guard let vaultURL,
+              let sourceIndex = openNotes.firstIndex(where: { $0.id == sourceNoteID }) else { return nil }
+        var title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.lowercased().hasSuffix(".md") { title.removeLast(3) }
+        title = title.replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let url = NoteNaming.availableURL(in: vaultURL, baseName: title)
+        do {
+            try "".write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            message = L10n.text("note_create_failed")
+            return nil
+        }
+
+        scanNotes()
+        let canonicalPath = url.standardizedFileURL.path
+        let linkedNote = notes.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == canonicalPath })
+            ?? VaultNote(path: canonicalPath, relativePath: url.lastPathComponent)
+        guard let updatedContent = InternalLinkEditing.insertingLink(
+            to: linkedNote.title,
+            in: openNotes[sourceIndex].content,
+            replacing: range
+        ) else { return nil }
+        openNotes[sourceIndex].content = updatedContent
+        scheduleSave(noteID: sourceNoteID)
+        open(linkedNote)
+        enterInsertMode()
+        return linkedNote
+    }
+
     func commitNewNoteTitle(noteID: String) {
         guard renamingNoteID == noteID,
               let oldNote = notes.first(where: { $0.id == noteID }) else { return }
@@ -476,7 +534,11 @@ final class VaultStore: ObservableObject {
         pendingVaultRefresh = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            self?.refreshVaultContents()
+            // Atomic writes performed by MiniNotas also notify the directory watcher.
+            // The note list cannot have changed in that case, so skip an expensive rescan.
+            guard let self,
+                  Date().timeIntervalSince(self.mostRecentInternalWrite) > 1 else { return }
+            self.refreshVaultContents()
         }
     }
 
@@ -509,6 +571,7 @@ final class VaultStore: ObservableObject {
     }
 
     private func write(_ content: String, for note: VaultNote) throws {
+        mostRecentInternalWrite = Date()
         if note.isEncrypted {
             guard let password = encryptionPasswords[note.id] else { throw MeldEncryption.EncryptionError.invalidPasswordOrCorruptFile }
             try MeldEncryption.encrypt(content, password: password).write(to: URL(fileURLWithPath: note.path), options: .atomic)

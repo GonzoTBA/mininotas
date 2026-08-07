@@ -45,3 +45,5 @@
 "encrypt_replace" = "Verschlüsseln und ersetzen…";
 "print_note" = "Notiz drucken…";
 "export_pdf" = "Als PDF exportieren…";
+"create_linked_note" = "Verknüpfte Notiz erstellen…";
+"linked_note_title" = "Titel der neuen Notiz";

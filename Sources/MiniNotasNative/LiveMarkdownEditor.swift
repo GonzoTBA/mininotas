@@ -21,6 +21,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         textView.isEditable = true
         textView.isSelectable = true
         textView.isAutomaticLinkDetectionEnabled = true
+        // Markdown delimiters must remain literal source text. In particular, macOS
+        // otherwise turns "---" into an em dash shortly after it is typed.
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 0, height: 4)
@@ -118,6 +122,14 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 newLocation = contentRange.location + relativeSelection + newPrefixLength - originalPrefixLength
             }
             setSelectedRange(NSRange(location: min(newLocation, (string as NSString).length), length: 0))
+        }
+
+        override func clicked(onLink link: Any, at charIndex: Int) {
+            if let title = InternalLinkEditing.destination(from: link) {
+                NotificationCenter.default.post(name: .openInternalLink, object: title)
+                return
+            }
+            super.clicked(onLink: link, at: charIndex)
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -419,13 +431,18 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 let range = source.lineRange(for: NSRange(location: location, length: 0))
                 let line = source.substring(with: range).trimmingCharacters(in: .newlines)
                 defer { location = NSMaxRange(range) }
-                guard MarkdownSyntax.isDivider(line), NSIntersectionRange(range, activeLine).length == 0 else { continue }
+                let isEditingThisLine = NSIntersectionRange(range, activeLine).length > 0 && editorMode == .insert
+                guard MarkdownSyntax.isDivider(line), !isEditingThisLine else { continue }
                 let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
                 var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-                rect.origin.x = textContainerOrigin.x
+                let visibleArea = enclosingScrollView?.documentVisibleRect ?? visibleRect
+                let horizontalInset = textContainerInset.width
+                rect.origin.x = visibleArea.minX + horizontalInset
                 rect.origin.y += textContainerOrigin.y
                 rect.origin.y = rect.midY
-                rect.size.width = max(0, textContainer.size.width)
+                // Render against the visible editor width rather than the glyph or
+                // text-container width, both of which can shrink to the three markers.
+                rect.size.width = max(0, visibleArea.width - horizontalInset * 2)
                 rect.size.height = 1
                 NSColor.separatorColor.setFill()
                 rect.fill()
@@ -542,7 +559,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private func styleLine(_ line: String, range: NSRange, active: Bool, storage: NSTextStorage) {
             let nsLine = line as NSString
-            if MarkdownSyntax.isDivider(line), !active {
+            // Only show the source markers while actively editing that line.
+            if MarkdownSyntax.isDivider(line), !(active && parent.mode == .insert) {
                 let dividerParagraph = NSMutableParagraphStyle()
                 dividerParagraph.minimumLineHeight = max(16, parent.fontSize * 0.8)
                 dividerParagraph.maximumLineHeight = max(16, parent.fontSize * 0.8)
@@ -598,6 +616,31 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             styleInline(#"(?<!\*)\*([^*]+?)\*(?!\*)|(?<!_)_([^_]+?)_(?!_)"#, in: line, lineRange: range, storage: storage, font: NSFontManager.shared.convert(NSFont.systemFont(ofSize: parent.fontSize), toHaveTrait: .italicFontMask), active: active)
             styleInline(#"`([^`]+)`"#, in: line, lineRange: range, storage: storage, font: NSFont.monospacedSystemFont(ofSize: parent.fontSize * 0.95, weight: .regular), active: active)
             styleLinks(in: line, lineRange: range, storage: storage, active: active)
+            styleInternalLinks(in: line, lineRange: range, storage: storage, active: active)
+        }
+
+        private func styleInternalLinks(in line: String, lineRange: NSRange, storage: NSTextStorage, active: Bool) {
+            guard !active,
+                  let regex = try? NSRegularExpression(pattern: #"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]"#) else { return }
+            let source = line as NSString
+            let linkAttributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: NSColor.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+            for match in regex.matches(in: line, range: NSRange(location: 0, length: source.length)) {
+                let targetRange = match.range(at: 1)
+                let aliasRange = match.range(at: 2)
+                let visibleRange = aliasRange.location != NSNotFound ? aliasRange : targetRange
+                let target = source.substring(with: targetRange)
+                guard let url = InternalLinkEditing.url(for: target) else { continue }
+                var attributes = linkAttributes
+                attributes[.link] = url
+                storage.addAttributes(attributes, range: NSRange(location: lineRange.location + visibleRange.location, length: visibleRange.length))
+                let prefixLength = visibleRange.location - match.range.location
+                conceal(NSRange(location: lineRange.location + match.range.location, length: prefixLength), in: storage)
+                let suffixStart = NSMaxRange(visibleRange)
+                conceal(NSRange(location: lineRange.location + suffixStart, length: NSMaxRange(match.range) - suffixStart), in: storage)
+            }
         }
 
         private func styleLinks(in line: String, lineRange: NSRange, storage: NSTextStorage, active: Bool) {
@@ -670,8 +713,12 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            guard parent.mode != .insert,
-                  let url = link as? URL else { return false }
+            guard parent.mode != .insert else { return false }
+            if let title = InternalLinkEditing.destination(from: link) {
+                NotificationCenter.default.post(name: .openInternalLink, object: title)
+                return true
+            }
+            guard let url = link as? URL else { return false }
             NSWorkspace.shared.open(url)
             return true
         }

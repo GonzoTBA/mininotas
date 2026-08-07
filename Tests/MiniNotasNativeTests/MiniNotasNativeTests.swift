@@ -59,6 +59,30 @@ final class MiniNotasNativeTests: XCTestCase {
     }
 
     @MainActor
+    func testMovingOpenTabPlacesItBeforeItsDropTarget() throws {
+        let suiteName = "MiniNotasTabOrderTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let vault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MiniNotasTabOrder-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        for title in ["Uno", "Dos", "Tres"] {
+            try "".write(to: vault.appendingPathComponent("\(title).md"), atomically: true, encoding: .utf8)
+        }
+
+        let store = VaultStore(defaults: defaults)
+        store.loadVault(vault, restoreTabs: false)
+        store.notes.forEach(store.open)
+        let initialOrder = store.openNotes.map(\.note.title)
+        let first = try XCTUnwrap(store.openNotes.first?.id)
+        let last = try XCTUnwrap(store.openNotes.last?.id)
+        store.moveTab(last, before: first)
+
+        XCTAssertEqual(store.openNotes.map(\.note.title), [initialOrder.last!] + Array(initialOrder.dropLast()))
+    }
+
+    @MainActor
     func testDeepSearchFindsBodyTextAndShowsContext() throws {
         let suiteName = "MiniNotasDeepSearchTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -336,6 +360,19 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual(VimEditing.appendPosition(in: "", cursor: 0), 0)
     }
 
+    func testVimChangeWordSelectsFromCursorToWordEnd() {
+        let text = "hola mundo"
+        let range = VimEditing.changeWordRange(in: text, cursor: 1)
+        XCTAssertEqual(range, NSRange(location: 1, length: 3))
+        XCTAssertEqual((text as NSString).substring(with: try! XCTUnwrap(range)), "ola")
+    }
+
+    func testVimChangeWordCountIncludesFollowingWords() {
+        let text = "uno dos tres"
+        let range = VimEditing.changeWordRange(in: text, cursor: 0, count: 2)
+        XCTAssertEqual((text as NSString).substring(with: try! XCTUnwrap(range)), "uno dos")
+    }
+
     func testBulletContinuationPreservesIndentation() {
         XCTAssertEqual(MarkdownListEditing.bulletPrefix(in: "    - Elemento"), "    - ")
         XCTAssertEqual(MarkdownListEditing.bulletPrefix(in: "* Elemento"), "* ")
@@ -401,6 +438,26 @@ final class MiniNotasNativeTests: XCTestCase {
 
     func testPDFExportUsesASafeFilename() {
         XCTAssertEqual(NotePrintService.defaultPDFName(for: "Lista: verano/2026"), "Lista- verano-2026.pdf")
+    }
+
+    func testNoteSearchMatchesWordsInAnyOrder() {
+        XCTAssertTrue(NoteSearchMatching.matches(query: "udmedia immobilienverbund", in: "Immobilienverbund Mudanza IONOS - UDMedia"))
+        XCTAssertTrue(NoteSearchMatching.matches(query: "telefonia immobilienverbund", in: "Telefonía Gerd-Immobilienverbund"))
+        XCTAssertFalse(NoteSearchMatching.matches(query: "udmedia inexistente", in: "Immobilienverbund Mudanza IONOS - UDMedia"))
+    }
+
+    func testCreatingInternalLinkReplacesTheCurrentSelection() {
+        XCTAssertEqual(
+            InternalLinkEditing.insertingLink(to: "Proyecto nuevo", in: "Antes después", replacing: NSRange(location: 6, length: 0)),
+            "Antes [[Proyecto nuevo]]después"
+        )
+    }
+
+    func testInternalLinkExtractsDestinationAndBuildsURL() {
+        XCTAssertEqual(InternalLinkEditing.destination(in: "[[Proyecto nuevo]]"), "Proyecto nuevo")
+        XCTAssertEqual(InternalLinkEditing.destination(in: "[[Proyecto nuevo|Alias]]"), "Proyecto nuevo")
+        XCTAssertEqual(InternalLinkEditing.url(for: "Proyecto nuevo")?.scheme, "mininotas")
+        XCTAssertEqual(InternalLinkEditing.destination(from: InternalLinkEditing.url(for: "Proyecto nuevo")!), "Proyecto nuevo")
     }
 
 }

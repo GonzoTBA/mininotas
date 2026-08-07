@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     private enum FocusTarget: Hashable { case search, results, editor }
@@ -11,12 +12,15 @@ struct ContentView: View {
     @State private var selectedResultID: String?
     @State private var pendingD = false
     @State private var pendingDCount = 1
+    @State private var pendingChange = false
+    @State private var pendingChangeCount = 1
     @State private var pendingReplace = false
     @State private var pendingReplaceCount = 1
     @State private var countPrefix = ""
     @State private var notePendingDeletion: VaultNote?
     @State private var showingDeleteConfirmation = false
     @State private var observedCalendarDay = Date()
+    @State private var draggedTabID: String?
     private let calendarRefreshTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -56,6 +60,14 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in
             focus = .search
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .createLinkedNote)) { _ in
+            promptToCreateLinkedNote()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openInternalLink)) { notification in
+            guard let title = notification.object as? String else { return }
+            store.openInternalLink(title)
+            focus = .editor
         }
         .onChange(of: store.query) {
             selectedResultID = store.searchResults.first?.id
@@ -263,7 +275,25 @@ struct ContentView: View {
                             Rectangle().fill(Color.accentColor).frame(height: 2)
                         }
                     }
+                    .onDrag {
+                        draggedTabID = tab.id
+                        return NSItemProvider(object: tab.id as NSString)
+                    }
+                    .onDrop(
+                        of: [.plainText],
+                        delegate: TabDropDelegate(
+                            destinationID: tab.id,
+                            draggedTabID: $draggedTabID,
+                            move: store.moveTab
+                        )
+                    )
                     .contextMenu {
+                        Button {
+                            promptToCreateLinkedNote(from: tab.id)
+                        } label: {
+                            Label(L10n.text("create_linked_note"), systemImage: "link.badge.plus")
+                        }
+                        Divider()
                         Button {
                             print(tab.note)
                         } label: {
@@ -379,6 +409,24 @@ struct ContentView: View {
         }
     }
 
+    private func promptToCreateLinkedNote(from noteID: String? = nil) {
+        let sourceNoteID = noteID ?? store.activeNoteID
+        guard let sourceNoteID,
+              let source = store.openNotes.first(where: { $0.id == sourceNoteID }) else { return }
+        NoteLinkPrompt.present { title in
+            guard let title else { return }
+            let range: NSRange
+            if let editor = findMarkdownEditor(in: NSApp.keyWindow?.contentView),
+               store.activeNoteID == sourceNoteID {
+                range = editor.selectedRange()
+            } else {
+                range = NSRange(location: (source.content as NSString).length, length: 0)
+            }
+            guard store.createLinkedNote(title: title, from: sourceNoteID, replacing: range) != nil else { return }
+            focus = .editor
+        }
+    }
+
     private func print(_ note: VaultNote) {
         guard let openNote = store.openNotes.first(where: { $0.id == note.id }) else {
             store.open(note)
@@ -453,6 +501,7 @@ struct ContentView: View {
 
     private func enterNormalMode() {
         pendingD = false
+        pendingChange = false
         pendingReplace = false
         countPrefix = ""
         store.enterNormalMode()
@@ -461,6 +510,7 @@ struct ContentView: View {
 
     private func finishEditing() {
         pendingD = false
+        pendingChange = false
         store.finishEditing()
         focus = nil
     }
@@ -567,6 +617,7 @@ struct ContentView: View {
         let count = max(1, Int(countPrefix) ?? 1)
         countPrefix = ""
         if key != "d" { pendingD = false }
+        if key != "c" && !(key == "w" && pendingChange) { pendingChange = false }
         switch key {
         case "i": enterInsertMode()
         case "a":
@@ -577,7 +628,21 @@ struct ContentView: View {
         case "j": repeatCommand(count) { textView.moveDown(nil) }
         case "k": repeatCommand(count) { textView.moveUp(nil) }
         case "l": repeatCommand(count) { textView.moveRight(nil) }
-        case "w": repeatCommand(count) { textView.moveWordForward(nil) }
+        case "w":
+            if pendingChange {
+                if let range = VimEditing.changeWordRange(
+                    in: textView.string,
+                    cursor: textView.selectedRange().location,
+                    count: pendingChangeCount
+                ) {
+                    textView.setSelectedRange(range)
+                    enterInsertMode()
+                }
+                pendingChange = false
+                pendingChangeCount = 1
+            } else {
+                repeatCommand(count) { textView.moveWordForward(nil) }
+            }
         case "b": repeatCommand(count) { textView.moveWordBackward(nil) }
         case "0": textView.moveToBeginningOfLine(nil)
         case "$": textView.moveToEndOfLine(nil)
@@ -608,6 +673,9 @@ struct ContentView: View {
                 pendingD = true
                 pendingDCount = count
             }
+        case "c":
+            pendingChange = true
+            pendingChangeCount = count
         default:
             return key.count == 1
         }
@@ -655,6 +723,25 @@ struct ContentView: View {
     }
 }
 
+private struct TabDropDelegate: DropDelegate {
+    let destinationID: String
+    @Binding var draggedTabID: String?
+    let move: (String, String) -> Void
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { draggedTabID = nil }
+        guard let draggedTabID, draggedTabID != destinationID else { return false }
+        move(draggedTabID, destinationID)
+        return true
+    }
+}
+
 extension Notification.Name {
     static let focusSearch = Notification.Name("MiniNotas.focusSearch")
+    static let createLinkedNote = Notification.Name("MiniNotas.createLinkedNote")
+    static let openInternalLink = Notification.Name("MiniNotas.openInternalLink")
 }
