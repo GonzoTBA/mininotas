@@ -75,6 +75,12 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var hasStartedDragging = false
         private var dropTargetRange: NSRange? { didSet { needsDisplay = true } }
         private var dropAfterTarget = false { didSet { needsDisplay = true } }
+        private var checklistTrackingArea: NSTrackingArea?
+        private var checklistCursorIsActive = false
+
+        deinit {
+            if checklistCursorIsActive { NSCursor.pop() }
+        }
 
         override func insertNewline(_ sender: Any?) {
             guard editorMode == .insert else { super.insertNewline(sender); return }
@@ -98,8 +104,19 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         func insertChecklist() {
             let source = string as NSString
             let selection = selectedRange()
+            guard source.length > 0 else {
+                insertText("- [ ] ", replacementRange: selection)
+                setSelectedRange(NSRange(location: 6, length: 0))
+                return
+            }
             let safeLocation = min(selection.location, source.length)
-            let lineRange = source.lineRange(for: NSRange(location: safeLocation, length: 0))
+            let lineRange: NSRange
+            if safeLocation == source.length,
+               source.substring(with: NSRange(location: source.length - 1, length: 1)) == "\n" {
+                lineRange = NSRange(location: source.length, length: 0)
+            } else {
+                lineRange = source.lineRange(for: NSRange(location: min(safeLocation, source.length - 1), length: 0))
+            }
             var contentRange = lineRange
             if contentRange.length > 0,
                source.substring(with: NSRange(location: NSMaxRange(contentRange) - 1, length: 1)) == "\n" {
@@ -133,6 +150,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            if let stateRange = checklistStateRange(at: point) {
+                toggleChecklist(at: stateRange)
+                return
+            }
             guard let location = characterLocation(for: event),
                   let sourceRange = MarkdownListEditing.itemRange(in: string, cursor: location),
                   isOverListMarker(location, in: sourceRange) else {
@@ -164,6 +186,38 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                     break
                 }
             }
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let checklistTrackingArea { removeTrackingArea(checklistTrackingArea) }
+            let options: NSTrackingArea.Options = [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect]
+            let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
+            addTrackingArea(area)
+            checklistTrackingArea = area
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            super.cursorUpdate(with: event)
+            let point = convert(event.locationInWindow, from: nil)
+            updateChecklistCursor(at: point)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            super.mouseMoved(with: event)
+            let point = convert(event.locationInWindow, from: nil)
+            updateChecklistCursor(at: point)
+        }
+
+        private func updateChecklistCursor(at point: NSPoint) {
+            let isOverChecklist = checklistStateRange(at: point) != nil
+            guard isOverChecklist != checklistCursorIsActive else {
+                if isOverChecklist { NSCursor.arrow.set() }
+                return
+            }
+            checklistCursorIsActive = isOverChecklist
+            if isOverChecklist { NSCursor.arrow.push() }
+            else { NSCursor.pop() }
         }
 
         override func mouseDragged(with event: NSEvent) {
@@ -299,6 +353,35 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             guard let layoutManager, let textContainer else { return nil }
             let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
             return layoutManager.characterIndex(for: containerPoint, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        }
+
+        private func checklistStateRange(at point: NSPoint) -> NSRange? {
+            guard let layoutManager, let textContainer else { return nil }
+            let source = string as NSString
+            var location = 0
+            while location < source.length {
+                let lineRange = source.lineRange(for: NSRange(location: location, length: 0))
+                defer { location = NSMaxRange(lineRange) }
+                guard let stateRange = MarkdownListEditing.checklistStateRange(in: string, cursor: lineRange.location) else { continue }
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: NSRange(location: stateRange.location - 1, length: 3), actualCharacterRange: nil)
+                var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                rect.origin.x += textContainerOrigin.x
+                rect.origin.y += textContainerOrigin.y
+                let size = min(max(11, (font?.pointSize ?? 17) * 0.82), 16)
+                let box = NSRect(x: rect.minX, y: rect.midY - size / 2 - 1.5, width: size, height: size)
+                guard box.insetBy(dx: -4, dy: -4).contains(point) else { continue }
+                return stateRange
+            }
+            return nil
+        }
+
+        private func toggleChecklist(at stateRange: NSRange) {
+            let state = (string as NSString).substring(with: stateRange)
+            let replacement = state.lowercased() == "x" ? " " : "x"
+            let selection = selectedRange()
+            insertText(replacement, replacementRange: stateRange)
+            setSelectedRange(selection)
+            needsDisplay = true
         }
 
         private func isOverListMarker(_ location: Int, in range: NSRange) -> Bool {
@@ -477,8 +560,9 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                     NSColor.controlAccentColor.setStroke()
                     let check = NSBezierPath()
                     check.move(to: NSPoint(x: box.minX + size * 0.2, y: box.midY))
-                    check.line(to: NSPoint(x: box.minX + size * 0.42, y: box.minY + size * 0.23))
-                    check.line(to: NSPoint(x: box.maxX - size * 0.16, y: box.maxY - size * 0.2))
+                    // NSTextView uses a flipped vertical coordinate system.
+                    check.line(to: NSPoint(x: box.minX + size * 0.42, y: box.maxY - size * 0.23))
+                    check.line(to: NSPoint(x: box.maxX - size * 0.16, y: box.minY + size * 0.2))
                     check.lineWidth = 1.8
                     check.lineCapStyle = .round
                     check.lineJoinStyle = .round
@@ -515,6 +599,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isStyling, let textView else { return }
             parent.text = textView.string
+            textView.window?.invalidateCursorRects(for: textView)
             restyle()
         }
 
@@ -617,6 +702,15 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             styleInline(#"`([^`]+)`"#, in: line, lineRange: range, storage: storage, font: NSFont.monospacedSystemFont(ofSize: parent.fontSize * 0.95, weight: .regular), active: active)
             styleLinks(in: line, lineRange: range, storage: storage, active: active)
             styleInternalLinks(in: line, lineRange: range, storage: storage, active: active)
+            if let checklist, MarkdownListEditing.isChecklistCompleted(line) {
+                let contentStart = range.location + checklist.range.length
+                let contentLength = max(0, nsLine.length - checklist.range.length)
+                storage.addAttribute(
+                    .strikethroughStyle,
+                    value: NSUnderlineStyle.single.rawValue,
+                    range: NSRange(location: contentStart, length: contentLength)
+                )
+            }
         }
 
         private func styleInternalLinks(in line: String, lineRange: NSRange, storage: NSTextStorage, active: Bool) {

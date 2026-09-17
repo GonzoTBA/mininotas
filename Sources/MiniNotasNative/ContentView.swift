@@ -533,7 +533,11 @@ struct ContentView: View {
                 editor.paste(nil)
                 return true
             case "l":
-                editor.insertChecklist()
+                // Defer the edit until AppKit has completed processing this key event.
+                // This keeps text storage changes separate from its active layout pass.
+                DispatchQueue.main.async { [weak editor] in
+                    editor?.insertChecklist()
+                }
                 return true
             default:
                 break

@@ -48,10 +48,14 @@ final class VaultStore: ObservableObject {
                 return metadataMatches ? NoteSearchResult(note: note, snippet: nil) : nil
             }
             let content = try? String(contentsOfFile: note.path, encoding: .utf8)
+            let completeNote = [note.title, note.relativePath, content ?? ""].joined(separator: " ")
+            guard NoteSearchMatching.matches(query: needle, in: completeNote) else { return nil }
+            let terms = needle.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             let matchingLine = content?
                 .split(whereSeparator: \.isNewline)
-                .first { NoteSearchMatching.matches(query: needle, in: String($0)) }
-            guard metadataMatches || matchingLine != nil else { return nil }
+                .first { line in
+                    terms.contains { NoteSearchMatching.matches(query: $0, in: String(line)) }
+                }
             let snippet = matchingLine.map { String($0).trimmingCharacters(in: .whitespaces) }
             return NoteSearchResult(note: note, snippet: snippet)
         }

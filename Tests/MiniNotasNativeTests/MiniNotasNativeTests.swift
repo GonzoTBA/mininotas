@@ -105,6 +105,28 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual(store.searchResults.first?.snippet, "El zorro azul descansa aquí.")
     }
 
+    @MainActor
+    func testDeepSearchCombinesTermsFromTitleAndDifferentBodyLines() throws {
+        let suiteName = "MiniNotasDistributedSearchTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let vault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MiniNotasDistributedSearch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        try "Cuenta en UDMedia\nDatos de acceso del servicio".write(
+            to: vault.appendingPathComponent("Hosting Happy Chip.md"), atomically: true, encoding: .utf8
+        )
+
+        let store = VaultStore(defaults: defaults)
+        store.loadVault(vault, restoreTabs: false)
+        store.searchInContent = true
+        store.query = "udmedia happy chip"
+
+        XCTAssertEqual(store.searchResults.map(\.note.title), ["Hosting Happy Chip"])
+        XCTAssertEqual(store.searchResults.first?.snippet, "Cuenta en UDMedia")
+    }
+
     func testCommandCCopiesOnlyWhenTextIsSelected() {
         XCTAssertTrue(CopyEditing.hasCopyableSelection(NSRange(location: 4, length: 8)))
         XCTAssertFalse(CopyEditing.hasCopyableSelection(NSRange(location: 4, length: 0)))
@@ -396,6 +418,7 @@ final class MiniNotasNativeTests: XCTestCase {
     }
 
     func testChecklistCreationPreservesContentAndIndentation() {
+        XCTAssertEqual(MarkdownListEditing.checklistLine(from: ""), "- [ ] ")
         XCTAssertEqual(MarkdownListEditing.checklistLine(from: "Comprar pan"), "- [ ] Comprar pan")
         XCTAssertEqual(MarkdownListEditing.checklistLine(from: "  - Comprar pan"), "  - [ ] Comprar pan")
         XCTAssertEqual(MarkdownListEditing.checklistLine(from: "  1. Comprar pan"), "  - [ ] Comprar pan")
@@ -405,6 +428,23 @@ final class MiniNotasNativeTests: XCTestCase {
         XCTAssertEqual(MarkdownListEditing.checklistPrefix(in: "  - [x] Hecho"), "  - [x] ")
         XCTAssertEqual(MarkdownListEditing.continuationPrefix(in: "  - [x] Hecho"), "  - [ ] ")
         XCTAssertTrue(MarkdownListEditing.isEmptyListItem("  - [ ] "))
+    }
+
+    func testChecklistToggleChangesOnlyItsStateMarker() {
+        XCTAssertEqual(
+            MarkdownListEditing.toggledChecklist(in: "- [ ] Comprar pan", cursor: 5),
+            "- [x] Comprar pan"
+        )
+        XCTAssertEqual(
+            MarkdownListEditing.toggledChecklist(in: "- [x] Comprar pan", cursor: 5),
+            "- [ ] Comprar pan"
+        )
+    }
+
+    func testChecklistCompletionIsRecognisedForRendering() {
+        XCTAssertTrue(MarkdownListEditing.isChecklistCompleted("- [x] Terminado"))
+        XCTAssertTrue(MarkdownListEditing.isChecklistCompleted("  - [X] Terminado"))
+        XCTAssertFalse(MarkdownListEditing.isChecklistCompleted("- [ ] Pendiente"))
     }
 
     func testListItemDragReordersAnItemTogetherWithItsChildren() {
